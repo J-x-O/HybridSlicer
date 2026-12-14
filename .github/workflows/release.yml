@@ -67,7 +67,7 @@ jobs:
       WINDOWS_SIGNING_SET: ${{ (secrets.WINDOWS_CERTIFICATE != '' || secrets.AZURE_CLIENT_SECRET != '') && 'true' || 'false' }}
     steps:
       - name: Harden the runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -128,7 +128,7 @@ jobs:
 
       - name: Set up Windows signing
         if: runner.os == 'Windows'
-        uses: storytold/craft-common-actions/actions/setup-windows-signing@94c8262155ee5424556db4e4983fe80ef9e779ba # main, 2026-11-19
+        uses: storytold/craft-common-actions/actions/setup-windows-signing@15254bef2c16bd2ab9b93eb7ae11df4ded0d7dea # main, 2026-11-19
         with:
           product-name: HybridSlicer
 
@@ -148,7 +148,7 @@ jobs:
 
       - name: Import the macOS signing certificate
         if: runner.os == 'macOS'
-        uses: storytold/craft-common-actions/actions/import-macos-certificate@94c8262155ee5424556db4e4983fe80ef9e779ba # main, 2026-11-19
+        uses: storytold/craft-common-actions/actions/import-macos-certificate@15254bef2c16bd2ab9b93eb7ae11df4ded0d7dea # main, 2026-11-19
         with:
           certificate: ${{ secrets.APPLE_CERTIFICATE }}
           certificate-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -328,7 +328,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Harden the runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -340,7 +340,7 @@ jobs:
 
       - name: Import the Linux signing key
         id: key
-        uses: storytold/craft-common-actions/actions/import-signing-key@94c8262155ee5424556db4e4983fe80ef9e779ba # main, 2026-11-19
+        uses: storytold/craft-common-actions/actions/import-signing-key@15254bef2c16bd2ab9b93eb7ae11df4ded0d7dea # main, 2026-11-19
         with:
           key: ${{ secrets.LINUX_SIGNING_KEY }}
 
@@ -400,7 +400,7 @@ jobs:
       DISPLAY: ":99"
     steps:
       - name: Harden the runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
