@@ -106,30 +106,30 @@ lumen-format = "1.0"
 # Shared Craft libraries (MIT OR Apache-2.0), pinned to one commit of
 # https://github.com/storytold/craft-libs. Update every pin together, and keep the
 # [patch.crates-io] revisions at the bottom the same as craft-libs' own at that commit.
-craft-atomic = { git = "https://github.com/storytold/craft-libs", rev = "98583a57b50716aad72aa03b3088c079f8971a6b" }
-craft-png = { git = "https://github.com/storytold/craft-libs", rev = "98583a57b50716aad72aa03b3088c079f8971a6b" }
-craft-jpeg = { git = "https://github.com/storytold/craft-libs", rev = "98583a57b50716aad72aa03b3088c079f8971a6b" }
-craft-mesh = { git = "https://github.com/storytold/craft-libs", rev = "98583a57b50716aad72aa03b3088c079f8971a6b", default-features = false, features = ["stl", "obj", "ply", "gltf", "fbx"] }
-craft-mcp-server = { git = "https://github.com/storytold/craft-libs", rev = "98583a57b50716aad72aa03b3088c079f8971a6b" }
-craft-zip = { git = "https://github.com/storytold/craft-libs", rev = "98583a57b50716aad72aa03b3088c079f8971a6b" }
-craft-dialogs = { git = "https://github.com/storytold/craft-libs", rev = "98583a57b50716aad72aa03b3088c079f8971a6b" }
-craft-quit = { git = "https://github.com/storytold/craft-libs", rev = "98583a57b50716aad72aa03b3088c079f8971a6b", features = ["ui"] }
-craft-sniff = { git = "https://github.com/storytold/craft-libs", rev = "98583a57b50716aad72aa03b3088c079f8971a6b" }
-craft-menu = { git = "https://github.com/storytold/craft-libs", rev = "98583a57b50716aad72aa03b3088c079f8971a6b" }
-craft-keymap = { git = "https://github.com/storytold/craft-libs", rev = "98583a57b50716aad72aa03b3088c079f8971a6b", features = ["egui"] }
-craft-window = { git = "https://github.com/storytold/craft-libs", rev = "98583a57b50716aad72aa03b3088c079f8971a6b", features = ["ui"] }
-craft-settings = { git = "https://github.com/storytold/craft-libs", rev = "98583a57b50716aad72aa03b3088c079f8971a6b" }
-craft-i18n = { git = "https://github.com/storytold/craft-libs", rev = "98583a57b50716aad72aa03b3088c079f8971a6b" }
-craft-platform = { git = "https://github.com/storytold/craft-libs", rev = "98583a57b50716aad72aa03b3088c079f8971a6b", features = ["appearance"] }
-craft-automation = { git = "https://github.com/storytold/craft-libs", rev = "98583a57b50716aad72aa03b3088c079f8971a6b", features = ["ui"] }
-craft-behavior = { git = "https://github.com/storytold/craft-libs", rev = "98583a57b50716aad72aa03b3088c079f8971a6b" }
-craft-host = { git = "https://github.com/storytold/craft-libs", rev = "98583a57b50716aad72aa03b3088c079f8971a6b" }
-craft-theme = { git = "https://github.com/storytold/craft-libs", rev = "98583a57b50716aad72aa03b3088c079f8971a6b" }
-craft-ui = { git = "https://github.com/storytold/craft-libs", rev = "98583a57b50716aad72aa03b3088c079f8971a6b" }
+craft-atomic = { git = "https://github.com/storytold/craft-libs", rev = "7234dfba4144944f328973a72f77adef562f4576" }
+craft-png = { git = "https://github.com/storytold/craft-libs", rev = "7234dfba4144944f328973a72f77adef562f4576" }
+craft-jpeg = { git = "https://github.com/storytold/craft-libs", rev = "7234dfba4144944f328973a72f77adef562f4576" }
+craft-mesh = { git = "https://github.com/storytold/craft-libs", rev = "7234dfba4144944f328973a72f77adef562f4576", default-features = false, features = ["stl", "obj", "ply", "gltf", "fbx"] }
+craft-mcp-server = { git = "https://github.com/storytold/craft-libs", rev = "7234dfba4144944f328973a72f77adef562f4576" }
+craft-zip = { git = "https://github.com/storytold/craft-libs", rev = "7234dfba4144944f328973a72f77adef562f4576" }
+craft-dialogs = { git = "https://github.com/storytold/craft-libs", rev = "7234dfba4144944f328973a72f77adef562f4576" }
+craft-quit = { git = "https://github.com/storytold/craft-libs", rev = "7234dfba4144944f328973a72f77adef562f4576", features = ["ui"] }
+craft-sniff = { git = "https://github.com/storytold/craft-libs", rev = "7234dfba4144944f328973a72f77adef562f4576" }
+craft-menu = { git = "https://github.com/storytold/craft-libs", rev = "7234dfba4144944f328973a72f77adef562f4576" }
+craft-keymap = { git = "https://github.com/storytold/craft-libs", rev = "7234dfba4144944f328973a72f77adef562f4576", features = ["egui"] }
+craft-window = { git = "https://github.com/storytold/craft-libs", rev = "7234dfba4144944f328973a72f77adef562f4576", features = ["ui"] }
+craft-settings = { git = "https://github.com/storytold/craft-libs", rev = "7234dfba4144944f328973a72f77adef562f4576" }
+craft-i18n = { git = "https://github.com/storytold/craft-libs", rev = "7234dfba4144944f328973a72f77adef562f4576" }
+craft-platform = { git = "https://github.com/storytold/craft-libs", rev = "7234dfba4144944f328973a72f77adef562f4576", features = ["appearance"] }
+craft-automation = { git = "https://github.com/storytold/craft-libs", rev = "7234dfba4144944f328973a72f77adef562f4576", features = ["ui"] }
+craft-behavior = { git = "https://github.com/storytold/craft-libs", rev = "7234dfba4144944f328973a72f77adef562f4576" }
+craft-host = { git = "https://github.com/storytold/craft-libs", rev = "7234dfba4144944f328973a72f77adef562f4576" }
+craft-theme = { git = "https://github.com/storytold/craft-libs", rev = "7234dfba4144944f328973a72f77adef562f4576" }
+craft-ui = { git = "https://github.com/storytold/craft-libs", rev = "7234dfba4144944f328973a72f77adef562f4576" }
 # New releases: the check, the update prompt, downloading, checking and installing (updates.rs).
-craft-update = { git = "https://github.com/storytold/craft-libs", rev = "98583a57b50716aad72aa03b3088c079f8971a6b", features = ["ui"] }
-craft-font-catalog = { git = "https://github.com/storytold/craft-libs", rev = "98583a57b50716aad72aa03b3088c079f8971a6b" }
-craft-svg = { git = "https://github.com/storytold/craft-libs", rev = "98583a57b50716aad72aa03b3088c079f8971a6b" }
+craft-update = { git = "https://github.com/storytold/craft-libs", rev = "7234dfba4144944f328973a72f77adef562f4576", features = ["ui"] }
+craft-font-catalog = { git = "https://github.com/storytold/craft-libs", rev = "7234dfba4144944f328973a72f77adef562f4576" }
+craft-svg = { git = "https://github.com/storytold/craft-libs", rev = "7234dfba4144944f328973a72f77adef562f4576" }
 
 [dev-dependencies]
 truck-modeling = "0.6"
@@ -149,13 +149,13 @@ codegen-units = 4
 # crate from the same revision. Keep these revisions the same as the root `Cargo.toml` of
 # craft-libs at the pinned commit.
 [patch.crates-io]
-ecolor = { git = "https://github.com/storytold/egui.git", rev = "079906a4e03f06680c1e971808416a25827c6685" }
-emath = { git = "https://github.com/storytold/egui.git", rev = "079906a4e03f06680c1e971808416a25827c6685" }
-epaint = { git = "https://github.com/storytold/egui.git", rev = "079906a4e03f06680c1e971808416a25827c6685" }
-epaint_default_fonts = { git = "https://github.com/storytold/egui.git", rev = "079906a4e03f06680c1e971808416a25827c6685" }
-egui = { git = "https://github.com/storytold/egui.git", rev = "079906a4e03f06680c1e971808416a25827c6685" }
-egui-winit = { git = "https://github.com/storytold/egui.git", rev = "079906a4e03f06680c1e971808416a25827c6685" }
-egui-wgpu = { git = "https://github.com/storytold/egui.git", rev = "079906a4e03f06680c1e971808416a25827c6685" }
-egui_glow = { git = "https://github.com/storytold/egui.git", rev = "079906a4e03f06680c1e971808416a25827c6685" }
-eframe = { git = "https://github.com/storytold/egui.git", rev = "079906a4e03f06680c1e971808416a25827c6685" }
-winit = { git = "https://github.com/storytold/winit.git", rev = "3fd7ae64762f82a73b78bd24f453f82c4291067d" }
+ecolor = { git = "https://github.com/storytold/egui.git", rev = "2bb73d8a200c75634e547460124e6ed1b280547f" }
+emath = { git = "https://github.com/storytold/egui.git", rev = "2bb73d8a200c75634e547460124e6ed1b280547f" }
+epaint = { git = "https://github.com/storytold/egui.git", rev = "2bb73d8a200c75634e547460124e6ed1b280547f" }
+epaint_default_fonts = { git = "https://github.com/storytold/egui.git", rev = "2bb73d8a200c75634e547460124e6ed1b280547f" }
+egui = { git = "https://github.com/storytold/egui.git", rev = "2bb73d8a200c75634e547460124e6ed1b280547f" }
+egui-winit = { git = "https://github.com/storytold/egui.git", rev = "2bb73d8a200c75634e547460124e6ed1b280547f" }
+egui-wgpu = { git = "https://github.com/storytold/egui.git", rev = "2bb73d8a200c75634e547460124e6ed1b280547f" }
+egui_glow = { git = "https://github.com/storytold/egui.git", rev = "2bb73d8a200c75634e547460124e6ed1b280547f" }
+eframe = { git = "https://github.com/storytold/egui.git", rev = "2bb73d8a200c75634e547460124e6ed1b280547f" }
+winit = { git = "https://github.com/storytold/winit.git", rev = "60d49bec0ab21a0f085dd0f89587771d42fdeda4" }
