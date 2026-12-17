@@ -339,8 +339,9 @@ pub struct IslandSpot {
     /// Bottom and top of its first layers, in mm.
     pub z0: f32,
     pub z1: f32,
-    /// The model's own surface over its first layers, cut off at `z1` and
-    /// lifted a hair off the model, for colouring the island in the 3D view.
+    /// A closed cap over its start for the 3D view: the part's outline over
+    /// its first `CAP_HEIGHT`, `SHELL_OUT` wider all round, standing from just
+    /// below its lowest point.
     pub surface: Vec<[Vec3; 3]>,
 }
 
@@ -407,7 +408,14 @@ pub fn island_spots(mesh: &Mesh, cell: f32, step: f32) -> Vec<IslandSpot> {
                 outline,
                 z0,
                 z1,
-                surface: skin.patch(mesh, f.low, z0, z1),
+                surface: {
+                    // A short cap, kept near the start: within the first layers a nearly
+                    // flat underside can spread far, and the cap would cover all of it.
+                    let top = (f.low.z + CAP_HEIGHT).max(bottom + scan.step * 2.0).min(z1);
+                    let area = f.info.area_px as f32 * scan.cell * scan.cell;
+                    let reach = (2.0 * area.sqrt()).max(CAP_REACH);
+                    island_cap(&skin.patch(mesh, f.low, z0, top), f.low, reach, z0 - SHELL_OUT, top)
+                },
             }
         })
         .collect()
@@ -421,8 +429,6 @@ struct Skin {
     place: Vec<u32>,
     /// The triangles at each place.
     at: Vec<Vec<u32>>,
-    /// The way the surface faces at each place, to lift the colour off it.
-    normal: Vec<Vec3>,
     lookup: ahash::AHashMap<(i64, i64, i64), u32>,
 }
 
@@ -442,19 +448,12 @@ impl Skin {
             })
             .collect();
         let mut at = vec![Vec::new(); lookup.len()];
-        let mut normal = vec![Vec3::ZERO; lookup.len()];
         for (i, t) in mesh.t.iter().enumerate() {
-            let [a, b, c] = mesh.tri(i);
-            // Weighted by area, so tiny slivers don't tip it.
-            let n = (b - a).cross(c - a);
             for k in t {
-                let p = place[*k as usize] as usize;
-                at[p].push(i as u32);
-                normal[p] += n;
+                at[place[*k as usize] as usize].push(i as u32);
             }
         }
-        let normal = normal.into_iter().map(|n| n.normalize_or_zero()).collect();
-        Skin { place, at, normal, lookup }
+        Skin { place, at, lookup }
     }
 
     /// The surface of the part that starts at `low`, between `z0` and `z1`:
@@ -463,7 +462,6 @@ impl Skin {
     /// another part that joins the island higher up.
     fn patch(&self, mesh: &Mesh, low: Vec3, z0: f32, z1: f32) -> Vec<[Vec3; 3]> {
         const MOST: usize = 200_000;
-        let lift = 0.03;
         let Some(&start) = self.lookup.get(&Skin::key(low)) else { return Vec::new() };
         let inside = |p: u32| -> bool {
             let z = mesh.v[self.first_corner(mesh, p)].z;
@@ -480,12 +478,7 @@ impl Skin {
                     continue;
                 }
                 let tri = mesh.t[t as usize];
-                let corners = tri.map(|c| {
-                    let q = self.place[c as usize];
-                    mesh.v[c as usize] + self.normal[q as usize] * lift
-                });
-                // A flat underside lifts below z0; keep it.
-                clip_band(corners, z0 - lift * 2.0, z1, &mut out);
+                clip_band(tri.map(|c| mesh.v[c as usize]), z0 - 1e-3, z1, &mut out);
                 for c in tri {
                     let q = self.place[c as usize];
                     if !seen_place[q as usize] && inside(q) {
@@ -503,6 +496,57 @@ impl Skin {
         let t = self.at[p as usize][0] as usize;
         mesh.t[t].iter().map(|c| *c as usize).find(|c| self.place[*c] == p).unwrap_or(0)
     }
+}
+
+/// How far the island cap stands out from the part, and below its lowest point (mm).
+const SHELL_OUT: f32 = 0.2;
+/// How far up the part the cap reaches from its lowest point (mm).
+const CAP_HEIGHT: f32 = 0.25;
+/// How far sideways from the lowest point the cap reaches at least (mm);
+/// more for a large island.
+const CAP_REACH: f32 = 1.5;
+
+/// A closed cap around a part's first layers, from the surface `patch` of
+/// those layers: its outline seen from above (which for a part growing
+/// upwards is its slice at the top), no further than `reach` from its lowest
+/// point `low`, `SHELL_OUT` wider, standing from `bottom` to `top`. Covers the
+/// part's start like a thimble, so it shows from any side.
+fn island_cap(patch: &[[Vec3; 3]], low: Vec3, reach: f32, bottom: f32, top: f32) -> Vec<[Vec3; 3]> {
+    // Every triangle seen from above, turned the same way so they add up.
+    let mut shadow: geom::Region = Vec::with_capacity(patch.len());
+    for t in patch {
+        let [a, b, c] = t.map(|v| DVec2::new(v.x as f64, v.y as f64));
+        let turn = (b - a).perp_dot(c - a);
+        if turn.abs() < 1e-8 {
+            continue;
+        }
+        shadow.push(geom::path_from(&if turn > 0.0 { [a, b, c] } else { [a, c, b] }));
+    }
+    let near = vec![geom::circle(DVec2::new(low.x as f64, low.y as f64), reach as f64, 48)];
+    let outline = geom::simplify_region(&geom::offset_round(&geom::inter(&geom::union(&shadow), &near), SHELL_OUT as f64), 0.01);
+    let mut out = Vec::new();
+    let at = |p: DVec2, z: f32| Vec3::new(p.x as f32, p.y as f32, z);
+    for island in geom::islands(&outline) {
+        let (pts, tris) = crate::mesh::triangulate(&island);
+        for t in tris {
+            let [a, b, c] = t.map(|i| pts[i as usize]);
+            // Top faces up, bottom faces down.
+            let (b, c) = if (b - a).perp_dot(c - a) > 0.0 { (b, c) } else { (c, b) };
+            out.push([at(a, top), at(b, top), at(c, top)]);
+            out.push([at(a, bottom), at(c, bottom), at(b, bottom)]);
+        }
+        // The walls: outer loops run anticlockwise and holes clockwise, so the
+        // same order faces every wall away from the cap's inside.
+        for path in island.region() {
+            let loop_: Vec<DVec2> = path.iter().map(geom::from_pt).collect();
+            for i in 0..loop_.len() {
+                let (a, b) = (loop_[i], loop_[(i + 1) % loop_.len()]);
+                out.push([at(a, bottom), at(b, bottom), at(b, top)]);
+                out.push([at(a, bottom), at(b, top), at(a, top)]);
+            }
+        }
+    }
+    out
 }
 
 /// Adds the part of triangle `t` between heights `z0` and `z1` to `out`.
@@ -2480,28 +2524,46 @@ mod tests {
         assert!((big.centre() - Vec3::new(21.0, 13.5, 10.25)).length() < 0.2, "{:?}", big.centre());
     }
 
+    /// Lowest and highest corner of an island's cap.
+    fn cap_bounds(s: &IslandSpot) -> (Vec3, Vec3) {
+        s.surface.iter().flatten().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(lo, hi), v| (lo.min(*v), hi.max(*v)))
+    }
+
+    /// The volume a closed set of triangles holds.
+    fn held_volume(tris: &[[Vec3; 3]]) -> f32 {
+        tris.iter().map(|t| t[0].dot(t[1].cross(t[2])) / 6.0).sum()
+    }
+
     #[test]
-    fn an_island_is_coloured_over_its_own_first_layers() {
-        let area = |s: &IslandSpot| s.surface.iter().map(|t| (t[1] - t[0]).cross(t[2] - t[0]).length() * 0.5).sum::<f32>();
+    fn an_island_gets_a_cap_around_its_first_layers() {
         let spots = island_spots(&post_and_floaters(), 0.25, 0.05);
         let big = spots.iter().find(|s| (s.low.z - 10.0).abs() < 0.1).unwrap();
-        // The 2 × 3 mm underside and a 0.5 mm band of the walls around it, a
-        // little larger for being lifted off the model, and nothing of the post beside it.
-        assert!((area(big) - (6.0 + 10.0 * (big.z1 - 10.0))).abs() < 0.6, "{}", area(big));
-        for t in &big.surface {
-            for v in t {
-                assert!(v.z >= big.z0 - 0.05 && v.z <= big.z1 + 1e-3, "{v:?}");
-                assert!(v.x > 19.9 && v.x < 22.1 && v.y > 11.9 && v.y < 15.1, "{v:?}");
-            }
-        }
-        // A cone's tip gets a cap that follows its shape: a small cone of the same slope, 0.5 mm tall.
+        // The 2 × 3 mm block, 0.2 mm wider all round, from 0.2 mm under it to 0.25 mm up.
+        let (lo, hi) = cap_bounds(big);
+        let top = 10.0 + CAP_HEIGHT;
+        assert!((lo - Vec3::new(19.8, 11.8, 9.8)).abs().max_element() < 0.03, "{lo:?}");
+        assert!((hi - Vec3::new(22.2, 15.2, top)).abs().max_element() < 0.03, "{hi:?}");
+        // Closed and facing out: it holds the volume of that rounded box.
+        let footprint = 2.0 * 3.0 + 2.0 * 0.2 * (2.0 + 3.0) + std::f32::consts::PI * 0.04;
+        let v = held_volume(&big.surface);
+        assert!((v - footprint * (top - 9.8)).abs() < 0.05, "{v}");
+        // A small part starting under a wide flat underside keeps a small cap at its start.
+        let at = |size: Vec3, p: Vec3| make_box(size).transformed(&Mat4::from_translation(p));
+        let mut shelf = at(Vec3::new(20.0, 20.0, 2.0), Vec3::new(10.0, 10.0, 10.0));
+        shelf.append(&make_frustum(Vec3::new(20.0, 20.0, 9.9), Vec3::new(20.0, 20.0, 10.1), 0.0, 2.0, 24));
+        let wide = island_spots(&shelf, 0.25, 0.05);
+        let s = wide.iter().min_by(|a, b| a.low.z.total_cmp(&b.low.z)).unwrap();
+        let (lo, hi) = cap_bounds(s);
+        assert!((hi - lo).truncate().max_element() < 2.0 * (CAP_REACH + SHELL_OUT) + 0.05, "{lo:?} {hi:?}");
+        // A cone's tip gets a round cap as wide as the cone is at the cap's top, and a little more.
         let cone = make_frustum(Vec3::new(30.0, 30.0, 8.0), Vec3::new(30.0, 30.0, 18.0), 0.0, 10.0, 48);
         let tip = &island_spots(&cone, 0.25, 0.05)[0];
-        let h = tip.z1 - 8.0;
-        let r = h;
-        let side = std::f32::consts::PI * r * (r * r + h * h).sqrt();
-        assert!((area(tip) - side).abs() < side * 0.15, "{} vs {side}", area(tip));
-        assert!(tip.surface.iter().flatten().all(|v| v.truncate().distance(Vec2::new(30.0, 30.0)) < r + 0.1));
+        let (lo, hi) = cap_bounds(tip);
+        // At least CAP_HEIGHT tall; a little more where the tip only shows a few layers up.
+        assert!(hi.z >= 8.0 + CAP_HEIGHT - 1e-3 && hi.z < 8.0 + CAP_HEIGHT + 0.15 && (lo.z - (tip.z0 - SHELL_OUT)).abs() < 1e-3, "{lo:?} {hi:?}");
+        let r = hi.z - 8.0 + SHELL_OUT;
+        assert!(((hi.x - lo.x) * 0.5 - r).abs() < 0.03 && ((hi.y - lo.y) * 0.5 - r).abs() < 0.03, "{lo:?} {hi:?} {r}");
+        assert!(held_volume(&tip.surface) > 0.0);
     }
 
     #[test]
