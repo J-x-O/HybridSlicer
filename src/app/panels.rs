@@ -681,14 +681,13 @@ impl App {
         changed
     }
 
-    pub fn supports_section(&mut self, ui: &mut egui::Ui) {
+    /// Strength, *Add automatically* and *Remove all* for the selected model:
+    /// in the Supports card and again in the support tool's panel. `dim` is
+    /// the colour of the row's name, which differs on the dark 3D view.
+    pub fn support_basics(&mut self, ui: &mut egui::Ui, o: &PlateObject, dim: Color32) {
         let ctx = ui.ctx().clone();
-        let Some(o) = self.selected().cloned() else {
-            return self.select_hint(ui, "add supports");
-        };
-        let cache = self.supports.get(&o.id).cloned();
         ui.horizontal(|ui| {
-            ui.label(RichText::new(crate::i18n::tr("Strength")).small().color(ui_dim()));
+            ui.label(RichText::new(crate::i18n::tr("Strength")).small().color(dim));
             let now = crate::profiles::SupportPreset::matching(&self.resin_process);
             for k in crate::profiles::SupportPreset::ALL {
                 if ui.selectable_label(now == Some(k), k.label()).on_hover_text(k.hint()).clicked() {
@@ -704,11 +703,19 @@ impl App {
             }
             if ui.add_enabled(!o.support_points.is_empty(), egui::Button::new(crate::i18n::tr("Remove all"))).clicked() {
                 self.push_undo();
-                if let Some(s) = self.selected_mut() {
+                if let Some(s) = self.plate_mut().objects.iter_mut().find(|s| s.id == o.id) {
                     s.support_points.clear();
                 }
             }
         });
+    }
+
+    pub fn supports_section(&mut self, ui: &mut egui::Ui) {
+        let Some(o) = self.selected().cloned() else {
+            return self.select_hint(ui, "add supports");
+        };
+        let cache = self.supports.get(&o.id).cloned();
+        self.support_basics(ui, &o, ui_dim());
         let following = o.support_points.iter().filter(|s| s.size.is_none()).count();
         let kept = o.support_points.len() - following;
         ui.horizontal_wrapped(|ui| {

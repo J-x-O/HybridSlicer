@@ -105,10 +105,15 @@ impl App {
     }
 
     pub fn central(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        if self.tool != Tool::SupportPoint {
+            // Ignoring an island lasts until the support tool closes.
+            self.island_ignored.clear();
+            self.island_pick = None;
+        }
         if self.stage == Stage::Prepare && self.resin() && !ui.input(|i| i.pointer.any_down()) {
             self.refresh_supports();
-            if self.show_overhang {
-                self.refresh_islands();
+            if self.tool == Tool::SupportPoint && self.show_islands && self.refresh_islands() {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
             }
         }
         self.sync_toolpath();
@@ -961,7 +966,8 @@ impl App {
                 }
             }
             Tool::Paint => self.paint_panel(ui, rect),
-            Tool::SupportPoint | Tool::DrainHole => {
+            Tool::SupportPoint => self.support_panel(ui, rect),
+            Tool::DrainHole => {
                 ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
                     egui::Frame::new()
                         .fill(Color32::from_rgba_unmultiplied(26, 29, 36, 240))
@@ -970,12 +976,8 @@ impl App {
                         .show(ui, |ui| {
                             ui.visuals_mut().override_text_color = Some(CANVAS_TEXT);
                             ui.horizontal(|ui| {
-                                if self.tool == Tool::DrainHole {
-                                    ui.label(crate::i18n::tr("Hole size"));
-                                    ui.add(egui::DragValue::new(&mut self.resin_process.drain_diameter).range(0.5..=15.0).speed(0.05).suffix(" mm"));
-                                } else {
-                                    ui.checkbox(&mut self.show_overhang, crate::i18n::tr("Highlight overhangs")).on_hover_text(crate::i18n::tr("Surfaces that need supports turn orange, deepening to red where they face straight down. A red dot marks where a part starts in mid-air; it turns dim once a support holds it."));
-                                }
+                                ui.label(crate::i18n::tr("Hole size"));
+                                ui.add(egui::DragValue::new(&mut self.resin_process.drain_diameter).range(0.5..=15.0).speed(0.05).suffix(" mm"));
                             });
                         });
                 });
@@ -1228,24 +1230,6 @@ impl App {
                             ghost: false,
                         });
                     }
-                    if let Some(c) = self.islands.get(&o.id).filter(|_| overhang_on) {
-                        // Each part that starts in mid-air gets a red dot at its
-                        // lowest point; a dimmer one once a support holds it.
-                        let held = o.world_points();
-                        let shift = Vec3::new(o.pos.x, o.pos.y, 0.0);
-                        for p in &c.starts {
-                            let p = *p + shift;
-                            let is_held = held.iter().any(|t| t.pos.distance(p) < 1.5);
-                            objects.push(DrawObject {
-                                mesh_id: ISLAND_MESH,
-                                model: Mat4::from_scale_rotation_translation(Vec3::splat(0.7), glam::Quat::IDENTITY, p),
-                                color: if is_held { [0.55, 0.32, 0.30, 1.0] } else { [1.0, 0.12, 0.10, 1.0] },
-                                selected: false,
-                                overhang: false,
-                                ghost: false,
-                            });
-                        }
-                    }
                     if let Some(s) = self.supports.get(&o.id) {
                         let color = [0.56, 0.62, 0.70, 1.0];
                         objects.push(DrawObject { mesh_id: s.mesh_id, model: Mat4::IDENTITY, color, selected: false, overhang: false, ghost: false });
@@ -1266,6 +1250,32 @@ impl App {
                 }
                 if selected && !preview {
                     push_box(&mut lines, a, b, [accent.r(), accent.g(), accent.b(), 170]);
+                }
+            }
+        }
+        if !preview && self.resin() && self.tool == Tool::SupportPoint && self.show_islands {
+            // Each island that still needs a support gets a see-through shell
+            // around its first layers: red when it needs one, yellow when small.
+            // The one the navigator shows is a little stronger.
+            use crate::resin::IslandSeverity;
+            for r in self.open_islands() {
+                let c = match r.spot.severity() {
+                    IslandSeverity::Critical => ISLAND_RED,
+                    IslandSeverity::Minor => ISLAND_YELLOW,
+                    IslandSeverity::Speck => CANVAS_DIM,
+                };
+                let shown = self.island_pick.is_some_and(|(id, rel)| id == r.id && rel.distance(r.rel) < 0.01);
+                let color = [c.r() as f32 / 255.0, c.g() as f32 / 255.0, c.b() as f32 / 255.0, if shown { 0.75 } else { 0.45 }];
+                let (z0, z1) = (r.spot.z0, r.spot.z1);
+                for q in &r.spot.outline {
+                    objects.push(DrawObject {
+                        mesh_id: ISLAND_MESH,
+                        model: Mat4::from_translation(Vec3::new(q[0], q[1], z0)) * Mat4::from_scale(Vec3::new(q[2] - q[0], q[3] - q[1], z1 - z0)),
+                        color,
+                        selected: false,
+                        overhang: false,
+                        ghost: true,
+                    });
                 }
             }
         }
@@ -1349,7 +1359,7 @@ impl App {
                 continue;
             }
             if d.mesh_id == ISLAND_MESH {
-                vp.upload_mesh(ISLAND_MESH, &crate::mesh::make_sphere(Vec3::ZERO, 1.0, 16, 8));
+                vp.upload_mesh(ISLAND_MESH, &crate::mesh::make_box(Vec3::ONE));
                 continue;
             }
             if d.mesh_id & PAINT_TAG != 0 {
@@ -1396,8 +1406,12 @@ const PAINT_TAG: u64 = 1 << 62;
 /// so it can't be mistaken for a model or a painted piece.
 const HOLE_MESH: u64 = 1 << 61;
 
-/// The one ball every island mark is drawn with, tagged like `HOLE_MESH`.
+/// The one box every island shell is drawn with, 1 mm each way, tagged like `HOLE_MESH`.
 const ISLAND_MESH: u64 = 1 << 60;
+
+/// Island colours on the dark 3D view, the same as the floating-parts list in a dark theme.
+const ISLAND_RED: Color32 = Color32::from_rgb(232, 84, 76);
+const ISLAND_YELLOW: Color32 = Color32::from_rgb(232, 186, 74);
 
 fn paint_piece_id(paint_id: u64, value: u8) -> u64 {
     PAINT_TAG | (paint_id << 8) | value as u64
@@ -1405,6 +1419,104 @@ fn paint_piece_id(paint_id: u64, value: u8) -> u64 {
 
 impl App {
     /// The floating panel with the painting controls.
+    /// The support tool's panel: everything about supports in one place.
+    /// Strength and the two buttons repeat the Supports card; the island rows
+    /// only exist here, while placing supports.
+    fn support_panel(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        use crate::resin::IslandSeverity;
+        let ctx = ui.ctx().clone();
+        let area = Rect::from_min_size(rect.left_top() + Vec2::new(60.0, 10.0), Vec2::new(340.0, 300.0));
+        let rows = if self.show_islands { self.open_islands() } else { Vec::new() };
+        let here = self.island_index(&rows);
+        let looking = !self.island_jobs.is_empty();
+        let mut go = None;
+        let mut add: Option<Vec<super::actions::IslandRow>> = None;
+        let mut ignore = None;
+        ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+            egui::Frame::new()
+                .fill(Color32::from_rgba_unmultiplied(26, 29, 36, 240))
+                .corner_radius(8.0)
+                .inner_margin(10.0)
+                .show(ui, |ui| {
+                    ui.visuals_mut().override_text_color = Some(CANVAS_TEXT);
+                    match self.selected().cloned() {
+                        Some(o) => self.support_basics(ui, &o, CANVAS_DIM),
+                        None => {
+                            ui.label(egui::RichText::new(crate::i18n::tr("Select a model to add supports automatically.")).small().color(CANVAS_DIM));
+                        }
+                    }
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut self.show_overhang, crate::i18n::tr("Overhangs")).on_hover_text(crate::i18n::tr("Surfaces that need supports turn orange, deepening to red where they face straight down."));
+                        ui.checkbox(&mut self.show_islands, crate::i18n::tr("Islands")).on_hover_text(crate::i18n::tr("Parts that start in mid-air get a red shell around their first layers, or a yellow one when they are small. The shell goes away once a support holds the part."));
+                    });
+                    if self.show_islands {
+                        ui.separator();
+                        let critical = rows.iter().any(|r| r.spot.severity() == IslandSeverity::Critical);
+                        let (text, color) = match rows.len() {
+                            0 if looking => (crate::i18n::tr("Looking for islands…").to_string(), CANVAS_DIM),
+                            0 => (crate::i18n::tr("No islands need support").to_string(), CANVAS_DIM),
+                            1 => (crate::i18n::tr("1 island needs support").to_string(), if critical { ISLAND_RED } else { ISLAND_YELLOW }),
+                            n => (crate::i18n::tr("{n} islands need support").replace("{n}", &n.to_string()), if critical { ISLAND_RED } else { ISLAND_YELLOW }),
+                        };
+                        ui.label(egui::RichText::new(text).color(color).strong());
+                        if !rows.is_empty() {
+                            // By height, the way it prints; the same buttons as the floating-parts list after slicing.
+                            ui.horizontal(|ui| {
+                                let prev = match here {
+                                    Some(k) => k.checked_sub(1),
+                                    None => Some(rows.len() - 1),
+                                };
+                                let next = match here {
+                                    Some(k) => Some(k + 1).filter(|n| *n < rows.len()),
+                                    None => Some(0),
+                                };
+                                if ui.add_enabled(prev.is_some(), egui::Button::new(crate::i18n::tr("◀ Previous"))).clicked() {
+                                    go = prev;
+                                }
+                                let at = here.map(|k| (k + 1).to_string()).unwrap_or_else(|| "–".into());
+                                ui.label(format!("{at} / {}", rows.len()));
+                                if ui.add_enabled(next.is_some(), egui::Button::new(crate::i18n::tr("Next ▶"))).clicked() {
+                                    go = next;
+                                }
+                            });
+                            if let Some(r) = here.and_then(|k| rows.get(k)) {
+                                let color = if r.spot.severity() == IslandSeverity::Critical { ISLAND_RED } else if r.spot.severity() == IslandSeverity::Minor { ISLAND_YELLOW } else { CANVAS_DIM };
+                                let text = crate::i18n::tr("Height {z} mm · {area} mm²").replace("{z}", &format!("{:.1}", r.spot.low.z)).replace("{area}", &format!("{:.2}", r.spot.area_mm2));
+                                ui.label(egui::RichText::new(text).color(color));
+                            }
+                            ui.horizontal_wrapped(|ui| {
+                                let one = here.and_then(|k| rows.get(k)).cloned();
+                                if ui.add_enabled(one.is_some(), egui::Button::new(crate::i18n::tr("Add support"))).on_hover_text(crate::i18n::tr("A support at this island's lowest point, with the usual ring around it")).clicked() {
+                                    add = one.clone().map(|r| vec![r]);
+                                }
+                                if ui.button(crate::i18n::tr("Support all")).on_hover_text(crate::i18n::tr("A support with its ring under every island in the list")).clicked() {
+                                    add = Some(rows.clone());
+                                }
+                                if ui.add_enabled(one.is_some(), egui::Button::new(crate::i18n::tr("Ignore"))).on_hover_text(crate::i18n::tr("Leave this island out of the list until you close the support tool")).clicked() {
+                                    ignore = one;
+                                }
+                            });
+                        }
+                        ui.checkbox(&mut self.show_specks, crate::i18n::tr("Show specks")).on_hover_text(crate::i18n::tr("Also list islands smaller than 0.15 mm². Often just the tip of a support; resin may hold them."));
+                    }
+                    ui.label(egui::RichText::new(crate::i18n::tr("Click: add a support · Shift+click: remove")).small().color(CANVAS_DIM));
+                });
+        });
+        if let Some(k) = go {
+            self.go_to_island(&rows, k);
+        }
+        if let Some(r) = ignore {
+            self.island_ignored.push((r.id, r.rel));
+        }
+        if let Some(list) = add {
+            let n = self.support_islands(&list);
+            if list.len() > 1 {
+                let text = crate::i18n::tr("Held {n} islands with {tips} supports.").replace("{n}", &list.len().to_string()).replace("{tips}", &n.to_string());
+                self.toast(&ctx, ToastKind::Good, text);
+            }
+        }
+    }
+
     fn paint_panel(&mut self, ui: &mut egui::Ui, rect: Rect) {
         let area = Rect::from_min_size(rect.left_top() + Vec2::new(60.0, 10.0), Vec2::new(330.0, 215.0));
         let mut paint_all = false;
