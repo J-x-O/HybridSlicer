@@ -1110,7 +1110,22 @@ fn resin_tab(ui: &mut egui::Ui, r: &mut Rows, tab: usize, p: &mut ResinProcess, 
             r.num(ui, "Lattice spacing", "", &mut p.hollow_infill_spacing, b.hollow_infill_spacing, 3.0..=30.0, "mm", 1, true);
             r.pick(ui, "Open face", "Leave the hollow open at the bottom or the top, as the model stands when hollowed. A figure on a flat base drains through its open bottom and needs no holes.", &mut p.hollow_open, b.hollow_open, &HollowOpen::ALL, HollowOpen::label, false);
             r.num(ui, "Drain hole size", "Hollow prints need holes for resin to escape.", &mut p.drain_diameter, b.drain_diameter, 0.5..=15.0, "mm", 1, false);
-            r.num(ui, "Drain hole length", "Makes new holes oval: this long up the slope of the surface, and as wide as the hole size. 0 keeps them round.", &mut p.drain_length, b.drain_length, 0.0..=30.0, "mm", 1, true);
+            let (mut shape, base_shape) = (p.drain_shape(), b.drain_shape());
+            r.pick(ui, "Drain hole shape", "Oval holes are longer up the slope of the surface: they let more resin out without being wider. A funnel is wider where it opens, like a countersunk screw hole, which makes it easier to fill with a plug.", &mut shape, base_shape, &DrainShape::ALL, DrainShape::label, false);
+            if shape != p.drain_shape() {
+                p.drain_shape = Some(shape);
+                if shape == DrainShape::Oval && p.drain_length <= p.drain_diameter {
+                    // An oval as long as it is wide would still be round.
+                    p.drain_length = p.drain_diameter * 2.0;
+                }
+            }
+            if shape == DrainShape::Oval {
+                r.num(ui, "Drain hole length", "How long oval holes are up the slope of the surface. They are as wide as the hole size.", &mut p.drain_length, b.drain_length, 0.0..=30.0, "mm", 1, false);
+            }
+            if shape == DrainShape::Funnel {
+                r.num(ui, "Funnel opening", "How wide a funnel hole is where it opens. It narrows at 45 degrees to the hole size.", &mut p.drain_opening, b.drain_opening, 1.0..=30.0, "mm", 1, false);
+            }
+            r.num(ui, "Drain hole depth", "How far new holes reach into the model. It only has to get through the wall. 0 lets the size of the model decide: half its smallest side, from 3 to 40 mm.", &mut p.drain_depth, b.drain_depth, 0.0..=60.0, "mm", 1, false);
         }
     }
 }

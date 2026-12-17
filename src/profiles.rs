@@ -1807,8 +1807,44 @@ pub struct ResinProcess {
     /// A face of the hollow left open, so a figure with a flat base drains through it.
     pub hollow_open: HollowOpen,
     pub drain_diameter: f32,
-    /// A drain hole's size the other way, for oval holes; 0 makes them round.
+    /// A drain hole's size the other way, for oval holes.
     pub drain_length: f32,
+    /// The shape of new drain holes. Saved processes from before there was a choice have
+    /// none: their holes are oval when they have a length, as they were then.
+    pub drain_shape: Option<DrainShape>,
+    /// How wide a funnel hole opens at the surface.
+    pub drain_opening: f32,
+    /// How far new drain holes reach into the model; 0 lets the size of the model decide.
+    pub drain_depth: f32,
+}
+
+impl ResinProcess {
+    /// The shape new drain holes get.
+    pub fn drain_shape(&self) -> DrainShape {
+        self.drain_shape.unwrap_or(if self.drain_length > 0.0 { DrainShape::Oval } else { DrainShape::Round })
+    }
+}
+
+/// The shape of a drain hole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum DrainShape {
+    #[default]
+    Round,
+    /// Longer up the slope of the surface than it is wide.
+    Oval,
+    /// Round, and wider where it opens, like a countersunk screw hole.
+    Funnel,
+}
+
+impl DrainShape {
+    pub const ALL: [DrainShape; 3] = [DrainShape::Round, DrainShape::Oval, DrainShape::Funnel];
+    pub fn label(self) -> &'static str {
+        match self {
+            DrainShape::Round => "Round",
+            DrainShape::Oval => "Oval",
+            DrainShape::Funnel => "Funnel",
+        }
+    }
 }
 
 /// What braces the inside of a hollow model.
@@ -1984,6 +2020,9 @@ impl Default for ResinProcess {
             hollow_open: HollowOpen::Closed,
             drain_diameter: 3.0,
             drain_length: 0.0,
+            drain_shape: None,
+            drain_opening: 6.0,
+            drain_depth: 0.0,
         }
     }
 }

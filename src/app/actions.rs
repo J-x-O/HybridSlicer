@@ -815,7 +815,6 @@ impl App {
     }
 
     pub fn add_drain_at_lowest(&mut self, ctx: &egui::Context) {
-        let (d, len) = (self.resin_process.drain_diameter, self.resin_process.drain_length);
         let Some(sel) = self.selected().cloned() else { return };
         let world = sel.world_mesh();
         let Some((i, _)) = (0..world.t.len())
@@ -829,21 +828,18 @@ impl App {
         let tri = world.tri(i);
         let p = (tri[0] + tri[1] + tri[2]) / 3.0;
         let n = world.tri_normal(i);
-        self.add_hole_world(p, n, d, len);
+        self.add_hole_world(p, n);
     }
 
-    pub fn add_hole_world(&mut self, p: Vec3, n: Vec3, diameter: f32, length: f32) {
+    /// Adds a drain hole, shaped as the process says, where `p` on the selected model faces `n`.
+    pub fn add_hole_world(&mut self, p: Vec3, n: Vec3) {
         self.push_undo();
+        let process = self.resin_process.clone();
         if let Some(o) = self.selected_mut() {
             let inv = o.matrix().inverse();
             let local_p = inv.transform_point3(p);
             let local_n = o.matrix().transpose().transform_vector3(n).normalize_or_zero();
-            o.holes.push(DrainHole {
-                pos: local_p.to_array(),
-                normal: local_n.to_array(),
-                diameter,
-                length,
-            });
+            o.holes.push(DrainHole::new(local_p.to_array(), local_n.to_array(), &process));
         }
     }
 
@@ -854,7 +850,7 @@ impl App {
         for o in &self.plate().objects {
             h = hash_text(
                 &format!(
-                    "{} {:?} {:?} {:?} {} {:?} {} {:?} {:?} {:?} {} {} {} {} {:?} {:?}",
+                    "{} {:?} {:?} {:?} {} {:?} {} {:?} {:?} {:?} {} {:?} {} {} {:?} {:?}",
                     o.mesh_id,
                     o.pos,
                     o.rot,
@@ -875,7 +871,7 @@ impl App {
                     o.walls,
                     (o.brim, o.pressure_advance),
                     o.support_points.len(),
-                    o.holes.len(),
+                    o.holes,
                     o.cavity_id,
                     o.paint_id,
                     o.ranges,

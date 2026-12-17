@@ -642,12 +642,8 @@ pub fn slice_resin(state: &mut State, args: &Value) -> Result<Output, String> {
                 if let Some((i, _)) = (0..world.t.len()).filter(|i| world.tri_normal(*i).z < -0.3).map(|i| (i, world.tri(i)[0].z)).min_by(|a, b| a.1.total_cmp(&b.1)) {
                     let tri = world.tri(i);
                     let (p, n) = ((tri[0] + tri[1] + tri[2]) / 3.0, world.tri_normal(i));
-                    o.holes.push(DrainHole {
-                        pos: o.matrix().inverse().transform_point3(p).to_array(),
-                        normal: o.matrix().transpose().transform_vector3(n).normalize_or_zero().to_array(),
-                        diameter: process.drain_diameter,
-                        length: process.drain_length,
-                    });
+                    let (pos, normal) = (o.matrix().inverse().transform_point3(p).to_array(), o.matrix().transpose().transform_vector3(n).normalize_or_zero().to_array());
+                    o.holes.push(DrainHole::new(pos, normal, &process));
                 } else {
                     notes.push(format!("no low point found on {} for a drain hole", o.name));
                 }

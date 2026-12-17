@@ -324,8 +324,7 @@ impl App {
                             self.remove_near(rect, p, true);
                         } else if let Some((id, hit, n)) = picked {
                             self.selection = vec![id];
-                            let d = self.resin_process.drain_diameter;
-                            self.add_hole_world(hit, n, d, self.resin_process.drain_length);
+                            self.add_hole_world(hit, n);
                         }
                     }
                     Tool::Paint => {
@@ -817,7 +816,7 @@ impl App {
                 }
                 for h in &o.holes {
                     if let Some(p) = self.to_screen(rect, m.transform_point3(Vec3::from(h.pos))) {
-                        let px = (h.diameter * 0.5) / (self.camera.dist * 2.0 * 16f32.to_radians().tan()) * rect.height();
+                        let px = (h.diameter.max(h.opening) * 0.5) / (self.camera.dist * 2.0 * 16f32.to_radians().tan()) * rect.height();
                         painter.circle(p, px.max(3.0), Color32::from_rgba_unmultiplied(232, 84, 76, 70), Stroke::new(1.5, ui_red()));
                     }
                 }
@@ -1218,7 +1217,19 @@ impl App {
                     // Drain holes as dark shafts, so they show on the model and,
                     // in the preview, in the cut at the current layer.
                     for h in o.hole_shafts() {
-                        let depth = o.hole_depth();
+                        let depth = h.depth;
+                        if h.flare > 0.0 {
+                            // A funnel's mouth: a 45 degree cone, as wide as the opening at the surface.
+                            let r = h.r_across + h.flare;
+                            objects.push(DrawObject {
+                                mesh_id: FUNNEL_MESH,
+                                model: Mat4::from_cols((h.across * r).extend(0.0), (h.along * r).extend(0.0), (h.normal * r).extend(0.0), (h.at - h.normal * (r - 0.05)).extend(1.0)),
+                                color: [0.07, 0.07, 0.09, 1.0],
+                                selected: false,
+                                overhang: false,
+                                ghost: false,
+                            });
+                        }
                         objects.push(DrawObject {
                             mesh_id: HOLE_MESH,
                             model: Mat4::from_cols((h.across * h.r_across).extend(0.0), (h.along * h.r_along).extend(0.0), (h.normal * (depth + 0.05)).extend(0.0), (h.at - h.normal * depth).extend(1.0)),
@@ -1348,6 +1359,11 @@ impl App {
                 vp.upload_mesh(HOLE_MESH, &crate::mesh::make_frustum(Vec3::ZERO, Vec3::Z, 1.0, 1.0, 24));
                 continue;
             }
+            if d.mesh_id == FUNNEL_MESH {
+                // A cone from a point up to 1 mm wide over 1 mm, for the mouth of a funnel hole.
+                vp.upload_mesh(FUNNEL_MESH, &crate::mesh::make_frustum(Vec3::ZERO, Vec3::Z, 0.0, 1.0, 24));
+                continue;
+            }
             if d.mesh_id == ISLAND_MESH {
                 vp.upload_mesh(ISLAND_MESH, &crate::mesh::make_sphere(Vec3::ZERO, 1.0, 16, 8));
                 continue;
@@ -1398,6 +1414,9 @@ const HOLE_MESH: u64 = 1 << 61;
 
 /// The one ball every island mark is drawn with, tagged like `HOLE_MESH`.
 const ISLAND_MESH: u64 = 1 << 60;
+
+/// The one cone every funnel hole's mouth is drawn with, tagged like `HOLE_MESH`.
+const FUNNEL_MESH: u64 = 1 << 59;
 
 fn paint_piece_id(paint_id: u64, value: u8) -> u64 {
     PAINT_TAG | (paint_id << 8) | value as u64

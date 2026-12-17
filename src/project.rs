@@ -384,7 +384,7 @@ mod tests {
         o.support_interface_extruder = Some(1);
         o.infill = Some(33.0);
         o.brim = Some(0.0);
-        o.holes.push(DrainHole { pos: [1.0, 2.0, 3.0], normal: [0.0, 0.0, -1.0], diameter: 3.0, length: 0.0 });
+        o.holes.push(DrainHole { pos: [1.0, 2.0, 3.0], normal: [0.0, 0.0, -1.0], diameter: 3.0, ..Default::default() });
         let mut plate = Plate::default();
         plate.layer_actions.push(crate::fdm::LayerAction { z: 4.2, kind: crate::fdm::LayerActionKind::Pause });
         plate.layer_actions.push(crate::fdm::LayerAction { z: 6.0, kind: crate::fdm::LayerActionKind::Gcode("M117 hi".into()) });

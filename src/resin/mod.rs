@@ -1111,7 +1111,7 @@ mod tests {
         let (a, b) = o.world_bounds();
         let front = Vec3::new((a.x + b.x) * 0.5, a.y, 10.0);
         let inv = o.matrix().inverse();
-        o.holes.push(crate::scene::DrainHole { pos: inv.transform_point3(front).to_array(), normal: [0.0, -1.0, 0.0], diameter: 4.0, length: 0.0 });
+        o.holes.push(crate::scene::DrainHole { pos: inv.transform_point3(front).to_array(), normal: [0.0, -1.0, 0.0], diameter: 4.0, ..Default::default() });
         let r = slice(&job(o.world_mesh(), o.world_holes()), None, &Progress::default()).unwrap();
         let spec = r.spec.clone().unwrap();
         let layer = r.stats.iter().position(|s| (s.z - 10.0).abs() < 0.06).unwrap();
@@ -1172,7 +1172,7 @@ mod tests {
         o.pos = Vec3::new(40.0, 40.0, 10.0);
         let inv = o.matrix().inverse();
         // On the front face, 3 mm wide and 7 mm long: long up the wall.
-        o.holes.push(crate::scene::DrainHole { pos: inv.transform_point3(Vec3::new(40.0, 30.0, 10.0)).to_array(), normal: [0.0, -1.0, 0.0], diameter: 3.0, length: 7.0 });
+        o.holes.push(crate::scene::DrainHole { pos: inv.transform_point3(Vec3::new(40.0, 30.0, 10.0)).to_array(), normal: [0.0, -1.0, 0.0], diameter: 3.0, length: 7.0, ..Default::default() });
         let (lo, hi) = o.world_holes().bounds();
         assert!(((hi.x - lo.x) - 3.0).abs() < 0.1, "width {}", hi.x - lo.x);
         assert!(((hi.z - lo.z) - 7.0).abs() < 0.1, "length {}", hi.z - lo.z);
@@ -1195,5 +1195,52 @@ mod tests {
             (a as usize..b as usize).filter(|x| px[row + x] < 128).count()
         };
         assert!(at(13.0) > 0 && at(14.5) == 0);
+    }
+
+    /// Slices a 20 mm block with one drain hole on its front face, at its middle, and
+    /// measures how wide the hole is (in mm) at `into` mm behind the face, in the layer through it.
+    fn hole_width_in_block(hole: crate::scene::DrainHole, into: &[f32]) -> Vec<f32> {
+        let mut o = crate::scene::PlateObject::new("block", make_box(Vec3::splat(20.0)));
+        o.pos = Vec3::new(40.0, 40.0, 10.0);
+        o.drop_to_plate(0.0);
+        let inv = o.matrix().inverse();
+        let front = Vec3::new(40.0, 30.0, 10.0);
+        o.holes.push(crate::scene::DrainHole { pos: inv.transform_point3(front).to_array(), normal: [0.0, -1.0, 0.0], ..hole });
+        let r = slice(&job(o.world_mesh(), o.world_holes()), None, &Progress::default()).unwrap();
+        let spec = r.spec.unwrap();
+        let k = r.stats.iter().position(|s| s.z >= 10.0).unwrap();
+        let mut px = vec![0u8; (spec.width * spec.height) as usize];
+        r.layers[k].decode(&mut px);
+        let (a, _) = spec.to_px(31.0, 0.0);
+        let (b, _) = spec.to_px(49.0, 0.0);
+        into.iter()
+            .map(|d| {
+                let (_, row) = spec.to_px(40.0, front.y + d);
+                let row = row as usize * spec.width as usize;
+                (a as usize..b as usize).filter(|x| px[row + x] < 128).count() as f32 * spec.size_x / spec.width as f32
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_drain_hole_reaches_as_deep_as_it_is_set() {
+        // Left to itself the hole in a 20 mm block reaches 10 mm in; set to 4 mm, it stops there.
+        let auto = hole_width_in_block(crate::scene::DrainHole { diameter: 4.0, ..Default::default() }, &[3.5, 9.0, 11.0]);
+        assert!(auto[0] > 3.5 && auto[1] > 3.5 && auto[2] == 0.0, "{auto:?}");
+        let set = hole_width_in_block(crate::scene::DrainHole { diameter: 4.0, depth: 4.0, ..Default::default() }, &[3.5, 4.5, 9.0]);
+        assert!(set[0] > 3.5 && set[1] == 0.0 && set[2] == 0.0, "{set:?}");
+    }
+
+    #[test]
+    fn a_funnel_hole_is_wide_at_the_mouth_and_narrows_at_45_degrees() {
+        // 3 mm wide, opening 7 mm: 2 mm of funnel on each side, so 2 mm deep.
+        let w = hole_width_in_block(crate::scene::DrainHole { diameter: 3.0, opening: 7.0, ..Default::default() }, &[0.25, 1.0, 3.0, 8.0]);
+        assert!((w[0] - 6.5).abs() < 0.3, "at the mouth {w:?}");
+        assert!((w[1] - 5.0).abs() < 0.3, "half way down the funnel {w:?}");
+        assert!((w[2] - 3.0).abs() < 0.3, "below the funnel {w:?}");
+        assert!((w[3] - 3.0).abs() < 0.3, "deep in {w:?}");
+        // A straight hole of the same size is 3 mm wide right at the mouth.
+        let straight = hole_width_in_block(crate::scene::DrainHole { diameter: 3.0, ..Default::default() }, &[0.25]);
+        assert!((straight[0] - 3.0).abs() < 0.3, "{straight:?}");
     }
 }
