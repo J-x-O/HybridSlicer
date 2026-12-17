@@ -788,18 +788,20 @@ impl App {
             let Some(c) = self.islands.get(&o.id) else { continue };
             let shift = Vec3::new(o.pos.x, o.pos.y, 0.0);
             let tips: Vec<Vec3> = o.world_points().iter().map(|t| t.pos).collect();
+            // Known again by where it sits on the model: the first support lifts the model off the plate.
+            let up = Vec3::Z * o.pos.z;
             for s in &c.spots {
                 if !self.show_specks && s.severity() == resin::IslandSeverity::Speck {
                     continue;
                 }
-                if self.island_ignored.iter().any(|(id, low)| *id == o.id && low.distance(s.low) < 0.01) {
+                if self.island_ignored.iter().any(|(id, low)| *id == o.id && low.distance(s.low - up) < 0.01) {
                     continue;
                 }
                 let spot = s.moved(shift);
                 if tips.iter().any(|t| spot.held_by(*t)) {
                     continue;
                 }
-                rows.push(IslandRow { id: o.id, rel: s.low, spot });
+                rows.push(IslandRow { id: o.id, rel: s.low - up, spot });
             }
         }
         rows.sort_by(|a, b| a.spot.low.z.total_cmp(&b.spot.low.z).then(a.spot.low.x.total_cmp(&b.spot.low.x)));
@@ -819,15 +821,16 @@ impl App {
         Some(k)
     }
 
-    /// Show one island in the navigator and turn the camera to it, from a
-    /// little above the side so its first layers are in view.
+    /// Show one island in the navigator and turn the camera to it, looking a
+    /// little up at its underside, where the support goes. From above, the
+    /// part itself would hide its first layers.
     pub fn go_to_island(&mut self, rows: &[IslandRow], k: usize) {
         let Some(r) = rows.get(k) else { return };
         self.island_pick = Some((r.id, r.rel));
         self.island_pos = k;
         self.camera.target = r.spot.centre();
-        self.camera.pitch = 0.15;
-        self.camera.dist = self.camera.dist.min(60.0);
+        self.camera.pitch = -0.2;
+        self.camera.dist = self.camera.dist.min(35.0);
     }
 
     /// Hold islands as automatic supports would: a tip at each one's lowest
@@ -1703,7 +1706,7 @@ fn shape_outcome(region: crate::geom::Region, tools: &super::ShapeTools, target:
 }
 
 /// One island the support tool lists: which object, its lowest point relative
-/// to the object's place sideways (to know it again), and where it is now.
+/// to the object's place (to know it again), and where it is now.
 #[derive(Clone, Debug)]
 pub struct IslandRow {
     pub id: u64,

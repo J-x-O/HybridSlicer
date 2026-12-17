@@ -373,8 +373,8 @@ pub struct App {
     /// The support tool's *Islands* and *Show specks* switches.
     pub show_islands: bool,
     pub show_specks: bool,
-    /// Islands the person chose to ignore, by object and lowest point (relative
-    /// like `IslandCache`). Forgotten when the support tool closes.
+    /// Islands the person chose to ignore, by object and lowest point relative
+    /// to the object's place. Forgotten when the support tool closes.
     pub island_ignored: Vec<(u64, Vec3)>,
     /// The island the navigator shows, and its place in the list, which the
     /// next one takes over once it is held.
