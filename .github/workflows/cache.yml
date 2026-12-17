@@ -62,7 +62,7 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: step-security/dtolnay-rust-toolchain@8dd607977d06adf4ed49b190381e74c17a9dd25f # v1.0.0
+      - uses: step-security/dtolnay-rust-toolchain@b359fd585504ce357228f3cd44e1f2b184083459 # v1.0.1
         with:
           toolchain: stable
           targets: ${{ matrix.targets }}
@@ -80,7 +80,7 @@ jobs:
             libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev libxkbcommon-x11-0 libxcb-xkb1
 
       - name: Install cargo-packager
-        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-packager@${{ env.PACKAGER_VERSION }}
           fallback: cargo-binstall
