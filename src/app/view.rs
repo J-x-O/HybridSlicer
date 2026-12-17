@@ -1254,9 +1254,10 @@ impl App {
             }
         }
         if !preview && self.resin() && self.tool == Tool::SupportPoint && self.show_islands {
-            // Each island that still needs a support gets a see-through shell
-            // around its first layers: red when it needs one, yellow when small.
-            // The one the navigator shows is a little stronger.
+            // Each island that still needs a support has the model's surface
+            // over its first layers coloured, as a cap on the part: red when
+            // it needs one, yellow when small. The overhang colours stay as
+            // they are. The one the navigator shows is lighter.
             use crate::resin::IslandSeverity;
             for r in self.open_islands() {
                 let c = match r.spot.severity() {
@@ -1265,18 +1266,9 @@ impl App {
                     IslandSeverity::Speck => CANVAS_DIM,
                 };
                 let shown = self.island_pick.is_some_and(|(id, rel)| id == r.id && rel.distance(r.rel) < 0.01);
-                let color = [c.r() as f32 / 255.0, c.g() as f32 / 255.0, c.b() as f32 / 255.0, if shown { 0.75 } else { 0.45 }];
-                let (z0, z1) = (r.spot.z0, r.spot.z1);
-                for q in &r.spot.outline {
-                    objects.push(DrawObject {
-                        mesh_id: ISLAND_MESH,
-                        model: Mat4::from_translation(Vec3::new(q[0], q[1], z0)) * Mat4::from_scale(Vec3::new(q[2] - q[0], q[3] - q[1], z1 - z0)),
-                        color,
-                        selected: false,
-                        overhang: false,
-                        ghost: true,
-                    });
-                }
+                let k = if shown { 1.25 } else { 1.0 };
+                let color = [(c.r() as f32 / 255.0 * k).min(1.0), (c.g() as f32 / 255.0 * k).min(1.0), (c.b() as f32 / 255.0 * k).min(1.0), 1.0];
+                objects.push(DrawObject { mesh_id: r.mesh, model: Mat4::from_translation(r.shift), color, selected: false, overhang: false, ghost: false });
             }
         }
         if !preview {
@@ -1358,8 +1350,11 @@ impl App {
                 vp.upload_mesh(HOLE_MESH, &crate::mesh::make_frustum(Vec3::ZERO, Vec3::Z, 1.0, 1.0, 24));
                 continue;
             }
-            if d.mesh_id == ISLAND_MESH {
-                vp.upload_mesh(ISLAND_MESH, &crate::mesh::make_box(Vec3::ONE));
+            if let Some((c, k)) = self.islands.values().find_map(|c| c.mesh_ids.iter().position(|m| *m == d.mesh_id).map(|k| (c, k))) {
+                // An island's coloured surface, as loose triangles.
+                let surface = &c.spots[k].surface;
+                let mesh = Mesh { v: surface.iter().flatten().copied().collect(), t: (0..surface.len() as u32).map(|i| [i * 3, i * 3 + 1, i * 3 + 2]).collect(), ..Default::default() };
+                vp.upload_mesh(d.mesh_id, &mesh);
                 continue;
             }
             if d.mesh_id & PAINT_TAG != 0 {
@@ -1405,9 +1400,6 @@ const PAINT_TAG: u64 = 1 << 62;
 /// The one cylinder every drain hole is drawn with. Its id has a tag bit of its own,
 /// so it can't be mistaken for a model or a painted piece.
 const HOLE_MESH: u64 = 1 << 61;
-
-/// The one box every island shell is drawn with, 1 mm each way, tagged like `HOLE_MESH`.
-const ISLAND_MESH: u64 = 1 << 60;
 
 /// Island colours on the dark 3D view, the same as the floating-parts list in a dark theme.
 const ISLAND_RED: Color32 = Color32::from_rgb(232, 84, 76);

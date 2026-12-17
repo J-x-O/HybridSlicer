@@ -339,6 +339,9 @@ pub struct IslandSpot {
     /// Bottom and top of its first layers, in mm.
     pub z0: f32,
     pub z1: f32,
+    /// The model's own surface over its first layers, cut off at `z1` and
+    /// lifted a hair off the model, for colouring the island in the 3D view.
+    pub surface: Vec<[Vec3; 3]>,
 }
 
 impl IslandSpot {
@@ -362,6 +365,7 @@ impl IslandSpot {
             outline: self.outline.iter().map(|r| [r[0] + d.x, r[1] + d.y, r[2] + d.x, r[3] + d.y]).collect(),
             z0: self.z0 + d.z,
             z1: self.z1 + d.z,
+            surface: self.surface.iter().map(|t| t.map(|v| v + d)).collect(),
             ..self.clone()
         }
     }
@@ -384,6 +388,7 @@ pub fn island_spots(mesh: &Mesh, cell: f32, step: f32) -> Vec<IslandSpot> {
     let scan = island_scan(mesh, cell, step);
     let band = (step * FIRST_LAYERS).max(FIRST_LAYERS_MM);
     let grow = (0.3 / scan.cell).ceil().max(1.0) as u32;
+    let skin = Skin::new(mesh);
     scan.found
         .iter()
         .map(|f| {
@@ -394,16 +399,136 @@ pub fn island_spots(mesh: &Mesh, cell: f32, step: f32) -> Vec<IslandSpot> {
             outline.push([f.low.x - g, f.low.y - g, f.low.x + g, f.low.y + g]);
             let bottom = scan.zs[f.layer] as f32 - scan.step * 0.5;
             let z0 = f.low.z.min(bottom);
+            let z1 = bottom + band;
             IslandSpot {
                 low: f.low,
                 normal: f.normal,
                 area_mm2: f.info.area_px as f32 * scan.cell * scan.cell,
                 outline,
                 z0,
-                z1: bottom + band,
+                z1,
+                surface: skin.patch(mesh, f.low, z0, z1),
             }
         })
         .collect()
+}
+
+/// The model's triangles joined up by their corners, for walking over its
+/// surface. Corners at the same place count as one, even where the file
+/// repeats them for each triangle.
+struct Skin {
+    /// One number per place, for each corner of the mesh.
+    place: Vec<u32>,
+    /// The triangles at each place.
+    at: Vec<Vec<u32>>,
+    /// The way the surface faces at each place, to lift the colour off it.
+    normal: Vec<Vec3>,
+    lookup: ahash::AHashMap<(i64, i64, i64), u32>,
+}
+
+impl Skin {
+    fn key(v: Vec3) -> (i64, i64, i64) {
+        ((v.x * 1e4).round() as i64, (v.y * 1e4).round() as i64, (v.z * 1e4).round() as i64)
+    }
+
+    fn new(mesh: &Mesh) -> Skin {
+        let mut lookup = ahash::AHashMap::with_capacity(mesh.v.len());
+        let place: Vec<u32> = mesh
+            .v
+            .iter()
+            .map(|v| {
+                let n = lookup.len() as u32;
+                *lookup.entry(Skin::key(*v)).or_insert(n)
+            })
+            .collect();
+        let mut at = vec![Vec::new(); lookup.len()];
+        let mut normal = vec![Vec3::ZERO; lookup.len()];
+        for (i, t) in mesh.t.iter().enumerate() {
+            let [a, b, c] = mesh.tri(i);
+            // Weighted by area, so tiny slivers don't tip it.
+            let n = (b - a).cross(c - a);
+            for k in t {
+                let p = place[*k as usize] as usize;
+                at[p].push(i as u32);
+                normal[p] += n;
+            }
+        }
+        let normal = normal.into_iter().map(|n| n.normalize_or_zero()).collect();
+        Skin { place, at, normal, lookup }
+    }
+
+    /// The surface of the part that starts at `low`, between `z0` and `z1`:
+    /// every triangle reached from `low` over corners in that band, cut at
+    /// the band's edges. Walking stays in the band, so it never wanders down
+    /// another part that joins the island higher up.
+    fn patch(&self, mesh: &Mesh, low: Vec3, z0: f32, z1: f32) -> Vec<[Vec3; 3]> {
+        const MOST: usize = 200_000;
+        let lift = 0.03;
+        let Some(&start) = self.lookup.get(&Skin::key(low)) else { return Vec::new() };
+        let inside = |p: u32| -> bool {
+            let z = mesh.v[self.first_corner(mesh, p)].z;
+            z >= z0 - 1e-3 && z <= z1
+        };
+        let mut seen_place = vec![false; self.at.len()];
+        let mut seen_tri = ahash::AHashSet::new();
+        let mut todo = vec![start];
+        seen_place[start as usize] = true;
+        let mut out = Vec::new();
+        while let Some(p) = todo.pop() {
+            for &t in &self.at[p as usize] {
+                if !seen_tri.insert(t) || out.len() > MOST {
+                    continue;
+                }
+                let tri = mesh.t[t as usize];
+                let corners = tri.map(|c| {
+                    let q = self.place[c as usize];
+                    mesh.v[c as usize] + self.normal[q as usize] * lift
+                });
+                // A flat underside lifts below z0; keep it.
+                clip_band(corners, z0 - lift * 2.0, z1, &mut out);
+                for c in tri {
+                    let q = self.place[c as usize];
+                    if !seen_place[q as usize] && inside(q) {
+                        seen_place[q as usize] = true;
+                        todo.push(q);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Some corner of the mesh at place `p`.
+    fn first_corner(&self, mesh: &Mesh, p: u32) -> usize {
+        let t = self.at[p as usize][0] as usize;
+        mesh.t[t].iter().map(|c| *c as usize).find(|c| self.place[*c] == p).unwrap_or(0)
+    }
+}
+
+/// Adds the part of triangle `t` between heights `z0` and `z1` to `out`.
+fn clip_band(t: [Vec3; 3], z0: f32, z1: f32, out: &mut Vec<[Vec3; 3]>) {
+    let mut poly: Vec<Vec3> = t.to_vec();
+    for (z, keep_below) in [(z1, true), (z0, false)] {
+        let inside = |v: &Vec3| if keep_below { v.z <= z } else { v.z >= z };
+        let mut next = Vec::with_capacity(poly.len() + 2);
+        for i in 0..poly.len() {
+            let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+            if inside(&a) {
+                next.push(a);
+            }
+            if inside(&a) != inside(&b) {
+                let f = (z - a.z) / (b.z - a.z);
+                next.push(a.lerp(b, f));
+            }
+        }
+        poly = next;
+        if poly.len() < 3 {
+            return;
+        }
+    }
+    for i in 1..poly.len() - 1 {
+        out.push([poly[0], poly[i], poly[i + 1]]);
+    }
 }
 
 /// The supports that hold one island, as automatic supports place them: a
@@ -2353,6 +2478,30 @@ mod tests {
         // Its first layers: from where it starts to half a millimetre up.
         assert!(big.z0 <= 10.0 && big.z0 > 9.9 && (big.z1 - 10.5).abs() < 0.06, "{} {}", big.z0, big.z1);
         assert!((big.centre() - Vec3::new(21.0, 13.5, 10.25)).length() < 0.2, "{:?}", big.centre());
+    }
+
+    #[test]
+    fn an_island_is_coloured_over_its_own_first_layers() {
+        let area = |s: &IslandSpot| s.surface.iter().map(|t| (t[1] - t[0]).cross(t[2] - t[0]).length() * 0.5).sum::<f32>();
+        let spots = island_spots(&post_and_floaters(), 0.25, 0.05);
+        let big = spots.iter().find(|s| (s.low.z - 10.0).abs() < 0.1).unwrap();
+        // The 2 × 3 mm underside and a 0.5 mm band of the walls around it, a
+        // little larger for being lifted off the model, and nothing of the post beside it.
+        assert!((area(big) - (6.0 + 10.0 * (big.z1 - 10.0))).abs() < 0.6, "{}", area(big));
+        for t in &big.surface {
+            for v in t {
+                assert!(v.z >= big.z0 - 0.05 && v.z <= big.z1 + 1e-3, "{v:?}");
+                assert!(v.x > 19.9 && v.x < 22.1 && v.y > 11.9 && v.y < 15.1, "{v:?}");
+            }
+        }
+        // A cone's tip gets a cap that follows its shape: a small cone of the same slope, 0.5 mm tall.
+        let cone = make_frustum(Vec3::new(30.0, 30.0, 8.0), Vec3::new(30.0, 30.0, 18.0), 0.0, 10.0, 48);
+        let tip = &island_spots(&cone, 0.25, 0.05)[0];
+        let h = tip.z1 - 8.0;
+        let r = h;
+        let side = std::f32::consts::PI * r * (r * r + h * h).sqrt();
+        assert!((area(tip) - side).abs() < side * 0.15, "{} vs {side}", area(tip));
+        assert!(tip.surface.iter().flatten().all(|v| v.truncate().distance(Vec2::new(30.0, 30.0)) < r + 0.1));
     }
 
     #[test]

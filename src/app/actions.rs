@@ -740,7 +740,7 @@ impl App {
         let mut done = Vec::new();
         for (id, job) in &self.island_jobs {
             match job.rx.try_recv() {
-                Ok(spots) => done.push((*id, Some(IslandCache { key: job.key.clone(), spots }))),
+                Ok(spots) => done.push((*id, Some(IslandCache { key: job.key.clone(), mesh_ids: spots.iter().map(|_| next_id()).collect(), spots }))),
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => done.push((*id, None)),
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
@@ -790,7 +790,7 @@ impl App {
             let tips: Vec<Vec3> = o.world_points().iter().map(|t| t.pos).collect();
             // Known again by where it sits on the model: the first support lifts the model off the plate.
             let up = Vec3::Z * o.pos.z;
-            for s in &c.spots {
+            for (s, &mesh) in c.spots.iter().zip(&c.mesh_ids) {
                 if !self.show_specks && s.severity() == resin::IslandSeverity::Speck {
                     continue;
                 }
@@ -801,7 +801,7 @@ impl App {
                 if tips.iter().any(|t| spot.held_by(*t)) {
                     continue;
                 }
-                rows.push(IslandRow { id: o.id, rel: s.low - up, spot });
+                rows.push(IslandRow { id: o.id, rel: s.low - up, spot, mesh, shift });
             }
         }
         rows.sort_by(|a, b| a.spot.low.z.total_cmp(&b.spot.low.z).then(a.spot.low.x.total_cmp(&b.spot.low.x)));
@@ -1712,4 +1712,7 @@ pub struct IslandRow {
     pub id: u64,
     pub rel: Vec3,
     pub spot: supports::IslandSpot,
+    /// Its coloured surface, kept relative like the cache, and how far to move it sideways.
+    pub mesh: u64,
+    pub shift: Vec3,
 }

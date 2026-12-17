@@ -251,6 +251,8 @@ pub struct SupportCache {
 pub struct IslandCache {
     pub key: String,
     pub spots: Vec<crate::resin::supports::IslandSpot>,
+    /// The id each spot's coloured surface is drawn with, one per spot.
+    pub mesh_ids: Vec<u64>,
 }
 
 /// Islands still being looked for, away from the window so a large model
