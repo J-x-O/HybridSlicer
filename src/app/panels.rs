@@ -761,6 +761,12 @@ impl App {
         };
         let hollow = o.cavity.is_some();
         let stale = hollow && o.world_cavity().is_none();
+        // The same setting as in the print settings' Hollow group; it takes effect when the model is hollowed.
+        egui::Grid::new("hollow_grid").num_columns(2).spacing([6.0, 4.0]).show(ui, |ui| {
+            ui.label(crate::i18n::tr("Wall thickness"));
+            ui.add(egui::DragValue::new(&mut self.resin_process.hollow_wall).range(0.5..=10.0).speed(0.05).max_decimals(1).suffix(" mm")).on_hover_text(crate::i18n::tr("Thicker is stronger, thinner saves more resin."));
+            ui.end_row();
+        });
         ui.horizontal_wrapped(|ui| {
             if ui.add_enabled(self.job.is_none(), egui::Button::new(crate::i18n::tr(if hollow { "Hollow again" } else { "Hollow" }))).clicked() {
                 self.start_hollow(&ctx);
