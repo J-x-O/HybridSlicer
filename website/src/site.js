@@ -407,15 +407,30 @@
   var ghNodes = $$("[data-gh]"), tiles = $$("[data-asset]");
   if (ghNodes.length || tiles.length) {
     var REPO = "Jorgen-VikingGod/HybridSlicer";
+    // What GitHub said is kept for a quarter of an hour, so a tab left open across a release
+    // asks again instead of showing the old version.
     var cached = null;
     try { cached = JSON.parse(sessionStorage.getItem("gh-data") || "null"); } catch (e) {}
+    if (cached && !(Date.now() - (cached.at || 0) < 15 * 60 * 1000)) cached = null;
+    // "v0.31.0" -> [0, 31, 0], to tell which of two versions is newer.
+    var parts = function (v) { return String(v || "").replace(/^v/, "").split(".").map(Number); };
+    var older = function (a, b) {
+      var x = parts(a), y = parts(b);
+      for (var i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0);
+      return false;
+    };
+    var built = (ghNodes.filter(function (n) { return n.getAttribute("data-gh") === "version"; })[0] || {}).textContent;
     var apply = function (d) {
       if (!d) return;
+      // An answer about an older release than the page was built for keeps the page's
+      // version and download links.
+      var stale = older(d.version, built);
       ghNodes.forEach(function (n) {
         var k = n.getAttribute("data-gh");
+        if (k === "version" && stale) return;
         if (d[k] != null && d[k] !== "") n.textContent = k === "stars" ? Number(d[k]).toLocaleString("en-US") + " ★" : (k === "forks" ? Number(d[k]).toLocaleString("en-US") : d[k]);
       });
-      tiles.forEach(function (t) {
+      if (!stale) tiles.forEach(function (t) {
         var re = new RegExp(t.getAttribute("data-asset"), "i");
         var hit = (d.assets || []).filter(function (a) { return re.test(a.name); })[0];
         if (hit) t.href = hit.url;
@@ -428,7 +443,7 @@
         fetch("https://api.github.com/repos/" + REPO + "/releases/latest").then(function (r) { return r.ok ? r.json() : {}; })
       ]).then(function (res) {
         var d = {
-          stars: res[0].stargazers_count, forks: res[0].forks_count,
+          at: Date.now(), stars: res[0].stargazers_count, forks: res[0].forks_count,
           version: res[1].tag_name || "",
           assets: (res[1].assets || []).map(function (a) { return { name: a.name, url: a.browser_download_url }; })
         };
