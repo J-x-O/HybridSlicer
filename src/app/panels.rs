@@ -761,6 +761,12 @@ impl App {
         };
         let hollow = o.cavity.is_some();
         let stale = hollow && o.world_cavity().is_none();
+        // The same setting as in the print settings' Hollow group; it takes effect when the model is hollowed.
+        egui::Grid::new("hollow_grid").num_columns(2).spacing([6.0, 4.0]).show(ui, |ui| {
+            ui.label(crate::i18n::tr("Wall thickness"));
+            ui.add(egui::DragValue::new(&mut self.resin_process.hollow_wall).range(0.5..=10.0).speed(0.05).max_decimals(1).suffix(" mm")).on_hover_text(crate::i18n::tr("Thicker is stronger, thinner saves more resin."));
+            ui.end_row();
+        });
         ui.horizontal_wrapped(|ui| {
             if ui.add_enabled(self.job.is_none(), egui::Button::new(crate::i18n::tr(if hollow { "Hollow again" } else { "Hollow" }))).clicked() {
                 self.start_hollow(&ctx);
@@ -787,6 +793,42 @@ impl App {
         let Some(o) = self.selected().cloned() else {
             return self.select_hint(ui, "add drain holes");
         };
+        // The holes added next: the same settings as in the print settings' Hollow group.
+        let p = &mut self.resin_process;
+        egui::Grid::new("drain_grid").num_columns(2).spacing([6.0, 4.0]).show(ui, |ui| {
+            ui.label(crate::i18n::tr("Hole size"));
+            ui.add(egui::DragValue::new(&mut p.drain_diameter).range(0.5..=15.0).speed(0.05).max_decimals(1).suffix(" mm"));
+            ui.end_row();
+            ui.label(crate::i18n::tr("Shape"));
+            let mut shape = p.drain_shape();
+            egui::ComboBox::from_id_salt("drain_shape").selected_text(crate::i18n::tr(shape.label())).show_ui(ui, |ui| {
+                for s in DrainShape::ALL {
+                    ui.selectable_value(&mut shape, s, crate::i18n::tr(s.label()));
+                }
+            });
+            if shape != p.drain_shape() {
+                p.drain_shape = Some(shape);
+                if shape == DrainShape::Oval && p.drain_length <= p.drain_diameter {
+                    p.drain_length = p.drain_diameter * 2.0;
+                }
+            }
+            ui.end_row();
+            if shape == DrainShape::Oval {
+                ui.label(crate::i18n::tr("Length"));
+                ui.add(egui::DragValue::new(&mut p.drain_length).range(0.0..=30.0).speed(0.05).max_decimals(1).suffix(" mm")).on_hover_text(crate::i18n::tr("How long oval holes are up the slope of the surface. They are as wide as the hole size."));
+                ui.end_row();
+            }
+            if shape == DrainShape::Funnel {
+                ui.label(crate::i18n::tr("Opening"));
+                ui.add(egui::DragValue::new(&mut p.drain_opening).range(1.0..=30.0).speed(0.05).max_decimals(1).suffix(" mm")).on_hover_text(crate::i18n::tr("How wide a funnel hole is where it opens. It narrows at 45 degrees to the hole size."));
+                ui.end_row();
+            }
+            ui.label(crate::i18n::tr("Depth"));
+            let auto = crate::i18n::tr("Automatic");
+            ui.add(egui::DragValue::new(&mut p.drain_depth).range(0.0..=60.0).speed(0.05).max_decimals(1).custom_formatter(move |v, _| if v <= 0.0 { auto.to_string() } else { format!("{v:.1} mm") }))
+                .on_hover_text(crate::i18n::tr("How far new holes reach into the model. It only has to get through the wall. 0 lets the size of the model decide: half its smallest side, from 3 to 40 mm."));
+            ui.end_row();
+        });
         ui.horizontal_wrapped(|ui| {
             if ui.button(crate::i18n::tr("Add at lowest point")).on_hover_text(crate::i18n::tr("Resin drains out through the bottom")).clicked() {
                 self.add_drain_at_lowest(&ctx);
@@ -802,6 +844,20 @@ impl App {
             }
         });
         if !o.holes.is_empty() {
+            let process = self.resin_process.clone();
+            let same = o.holes.iter().all(|h| *h == crate::scene::DrainHole::new(h.pos, h.normal, &process));
+            if ui
+                .add_enabled(!same, egui::Button::new(crate::i18n::tr("Apply to these holes")))
+                .on_hover_text(crate::i18n::tr("Give the holes already on this model the size, shape and depth set here"))
+                .clicked()
+            {
+                self.push_undo();
+                if let Some(s) = self.selected_mut() {
+                    for h in &mut s.holes {
+                        *h = crate::scene::DrainHole::new(h.pos, h.normal, &process);
+                    }
+                }
+            }
             stat(ui, "Holes", o.holes.len().to_string());
         } else if o.cavity.is_some() && o.opening.is_none() {
             ui.label(RichText::new(crate::i18n::tr("A hollow print with no holes traps liquid resin inside.")).small().color(ui_yellow()));

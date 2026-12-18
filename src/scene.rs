@@ -36,7 +36,7 @@ pub fn next_id() -> u64 {
 }
 
 /// A place to punch a drain hole, in the object's own coordinates.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct DrainHole {
     pub pos: [f32; 3],
     /// Pointing out of the model.
@@ -45,6 +45,28 @@ pub struct DrainHole {
     /// The size the other way, along the slope of the surface, for an oval hole; 0 is round.
     #[serde(default)]
     pub length: f32,
+    /// How wide a funnel hole opens at the surface; 0 for a straight hole.
+    #[serde(default)]
+    pub opening: f32,
+    /// How far it reaches into the model; 0 lets the size of the model decide.
+    #[serde(default)]
+    pub depth: f32,
+}
+
+impl DrainHole {
+    /// A hole at `pos`, facing `normal`, shaped as the process says.
+    pub fn new(pos: [f32; 3], normal: [f32; 3], p: &crate::profiles::ResinProcess) -> Self {
+        use crate::profiles::DrainShape;
+        let shape = p.drain_shape();
+        DrainHole {
+            pos,
+            normal,
+            diameter: p.drain_diameter,
+            length: if shape == DrainShape::Oval { p.drain_length } else { 0.0 },
+            opening: if shape == DrainShape::Funnel { p.drain_opening } else { 0.0 },
+            depth: p.drain_depth,
+        }
+    }
 }
 
 /// A drain hole in printing position, as the slicer cuts it and the 3D view draws it.
@@ -60,6 +82,11 @@ pub struct HoleShaft {
     /// Half the width and half the length.
     pub r_across: f32,
     pub r_along: f32,
+    /// How far a funnel hole is wider than `r_across` at the surface; 0 for a straight hole.
+    /// It narrows at 45 degrees, so the funnel is this deep.
+    pub flare: f32,
+    /// How far it reaches into the model.
+    pub depth: f32,
 }
 
 impl HoleShaft {
@@ -358,10 +385,16 @@ impl PlateObject {
 
     pub fn world_holes(&self) -> Mesh {
         let mut out = Mesh::default();
-        let depth = self.hole_depth();
         for h in self.hole_shafts() {
+            let depth = h.depth;
             // Outward-facing tube, used as a cutting shape. It starts a little above the
             // surface so the hole opens cleanly; an oval hole is a squashed one.
+            if h.flare > 0.0 {
+                // The funnel: a cone around the mouth of the hole, keeping its 45 degrees up
+                // to where the tube starts. The slicer cuts where either shape is.
+                let r = h.r_across;
+                out.append(&make_frustum(h.at + h.normal * 1.0, h.at - h.normal * h.flare.min(depth), r + h.flare + 1.0, r + (h.flare - depth).max(0.0), 24));
+            }
             if (h.r_along - h.r_across).abs() < 1e-6 {
                 out.append(&make_frustum(h.at + h.normal * 1.0, h.at - h.normal * depth, h.r_across, h.r_across, 24));
             } else {
@@ -380,6 +413,7 @@ impl PlateObject {
     /// cuts them with.
     pub fn hole_shafts(&self) -> Vec<HoleShaft> {
         let m = self.matrix();
+        let auto = self.hole_depth();
         self.holes
             .iter()
             .map(|h| {
@@ -388,12 +422,14 @@ impl PlateObject {
                 let normal = if n == Vec3::ZERO { Vec3::Z } else { n };
                 let (across, along) = HoleShaft::axes(normal);
                 let r_along = if h.length > 0.0 { h.length * 0.5 } else { h.diameter * 0.5 };
-                HoleShaft { at, normal, across, along, r_across: h.diameter * 0.5, r_along }
+                let flare = ((h.opening - h.diameter) * 0.5).max(0.0);
+                let depth = if h.depth > 0.0 { h.depth } else { auto };
+                HoleShaft { at, normal, across, along, r_across: h.diameter * 0.5, r_along, flare, depth }
             })
             .collect()
     }
 
-    /// How far a drain hole reaches into the model, in mm.
+    /// How far a drain hole reaches into the model, in mm, unless it says itself.
     pub fn hole_depth(&self) -> f32 {
         let s = self.size();
         (s.min_element() * 0.5).clamp(3.0, 40.0)
@@ -1015,6 +1051,26 @@ pub fn pick_object(obj: &PlateObject, origin: Vec3, dir: Vec3) -> Option<(f32, V
 
 #[cfg(test)]
 mod tests {
+    use crate::profiles::{DrainShape, ResinProcess};
+
+    #[test]
+    fn new_drain_holes_take_their_shape_from_the_process() {
+        let mut p = ResinProcess { drain_diameter: 3.0, drain_length: 8.0, drain_opening: 6.0, drain_depth: 5.0, ..Default::default() };
+        // A process saved before there was a shape to pick: a length still means oval.
+        assert_eq!(p.drain_shape(), DrainShape::Oval);
+        let h = DrainHole::new([0.0; 3], [0.0, 0.0, -1.0], &p);
+        assert_eq!((h.diameter, h.length, h.opening, h.depth), (3.0, 8.0, 0.0, 5.0));
+        p.drain_shape = Some(DrainShape::Funnel);
+        let h = DrainHole::new([0.0; 3], [0.0, 0.0, -1.0], &p);
+        assert_eq!((h.length, h.opening), (0.0, 6.0));
+        p.drain_shape = Some(DrainShape::Round);
+        let h = DrainHole::new([0.0; 3], [0.0, 0.0, -1.0], &p);
+        assert_eq!((h.length, h.opening), (0.0, 0.0));
+        // Holes saved before depth and funnels existed load as straight holes of the automatic depth.
+        let old: DrainHole = serde_json::from_str(r#"{"pos":[1,2,3],"normal":[0,0,-1],"diameter":3.0}"#).unwrap();
+        assert_eq!((old.length, old.opening, old.depth), (0.0, 0.0, 0.0));
+    }
+
     use super::*;
     use crate::mesh::make_box;
 
