@@ -87,7 +87,7 @@ jobs:
             echo "Tag '$GITHUB_REF_NAME' isn't a plain version like v1.2.3; keeping the version in Cargo.toml"
           fi
 
-      - uses: step-security/dtolnay-rust-toolchain@8dd607977d06adf4ed49b190381e74c17a9dd25f # v1.0.0
+      - uses: step-security/dtolnay-rust-toolchain@b359fd585504ce357228f3cd44e1f2b184083459 # v1.0.1
         with:
           toolchain: stable
           targets: ${{ matrix.targets }}
@@ -109,7 +109,7 @@ jobs:
       - name: Install cargo-packager
         # A ready-made program (cargo-binstall, from cargo-quickinstall's signed builds) instead
         # of compiling it for minutes.
-        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-packager@${{ env.PACKAGER_VERSION }}
           fallback: cargo-binstall
@@ -128,7 +128,7 @@ jobs:
 
       - name: Set up Windows signing
         if: runner.os == 'Windows'
-        uses: storytold/craft-common-actions/actions/setup-windows-signing@15254bef2c16bd2ab9b93eb7ae11df4ded0d7dea # main, 2026-11-19
+        uses: storytold/craft-common-actions/actions/setup-windows-signing@ab33d09eb84e3925c847087eb9a1cfb592f94da3 # main, 2026-11-19
         with:
           product-name: HybridSlicer
 
@@ -148,7 +148,7 @@ jobs:
 
       - name: Import the macOS signing certificate
         if: runner.os == 'macOS'
-        uses: storytold/craft-common-actions/actions/import-macos-certificate@15254bef2c16bd2ab9b93eb7ae11df4ded0d7dea # main, 2026-11-19
+        uses: storytold/craft-common-actions/actions/import-macos-certificate@ab33d09eb84e3925c847087eb9a1cfb592f94da3 # main, 2026-11-19
         with:
           certificate: ${{ secrets.APPLE_CERTIFICATE }}
           certificate-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -340,7 +340,7 @@ jobs:
 
       - name: Import the Linux signing key
         id: key
-        uses: storytold/craft-common-actions/actions/import-signing-key@15254bef2c16bd2ab9b93eb7ae11df4ded0d7dea # main, 2026-11-19
+        uses: storytold/craft-common-actions/actions/import-signing-key@ab33d09eb84e3925c847087eb9a1cfb592f94da3 # main, 2026-11-19
         with:
           key: ${{ secrets.LINUX_SIGNING_KEY }}
 
