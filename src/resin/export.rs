@@ -575,7 +575,6 @@ pub(crate) mod tests {
     use crate::profiles::Catalogue;
     use crate::resin::{slice, ResinJob};
     use glam::{Mat4, Vec3};
-    use std::io::Read;
     use std::sync::Arc;
 
     fn result() -> (ResinJob, ResinResult) {

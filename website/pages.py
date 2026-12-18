@@ -89,7 +89,7 @@ def home(c, image_map, version, downloads, readme, **_):
         t("Supports, hollowing and the checks that save a failed print — in the same program as your filament jobs.", "Stützen, Aushöhlen und die Prüfungen, die einen Fehldruck verhindern — im selben Programm wie Ihre Filament-Drucke."),
         [
             (t("Automatic supports", "Automatische Stützen"), t("Thin tips that snap off cleanly, branches, cross-bracing and a raft — plus hand-placed points.", "Dünne Spitzen, die sauber abbrechen, Äste, Querstreben und ein Floß — plus Punkte von Hand.")),
-            (t("Hollowing &amp; drain holes", "Aushöhlen &amp; Ablauflöcher"), t("Chosen wall thickness, an optional inner lattice, and drain holes at the lowest point.", "Wählbare Wandstärke, optionales Innengitter und Ablauflöcher am tiefsten Punkt.")),
+            (t("Hollowing &amp; drain holes", "Aushöhlen &amp; Ablauflöcher"), t("Chosen wall thickness, an optional inner lattice, and drain holes at the lowest point or by hand: round, oval or a funnel, as deep as you set them.", "Wählbare Wandstärke, optionales Innengitter und Ablauflöcher am tiefsten Punkt oder von Hand: rund, oval oder als Trichter, so tief wie eingestellt.")),
             (t("Checks before printing", "Prüfungen vor dem Druck"), t("Warnings for parts that start in mid-air and resin trapped inside, with time, volume and cost.", "Warnungen bei Teilen, die in der Luft beginnen, und eingeschlossenem Resin — mit Zeit, Volumen und Kosten.")),
             (t("Every common file", "Alle gängigen Dateien"), t("SL1, CTB, GOO, Anycubic, NanoDLP and LUMEN — or G-code for Marlin, Klipper and RepRapFirmware.", "SL1, CTB, GOO, Anycubic, NanoDLP und LUMEN — oder G-Code für Marlin, Klipper und RepRapFirmware.")),
         ],

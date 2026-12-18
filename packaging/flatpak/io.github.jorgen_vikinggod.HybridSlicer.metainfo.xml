@@ -67,6 +67,12 @@
     <display_length compare="ge">1000</display_length>
   </requires>
   <releases>
+    <release version="0.31.0" date="2026-12-18">
+      <description>
+        <p>Resin drain holes get a depth setting and a funnel shape, and their settings sit in the Drain holes card. Resin auto-orient stands figures on their base and leans them instead of laying them flat. The program runs on the newest craft libraries. Printer instructions for the same model, placement and settings are unchanged.</p>
+      </description>
+      <url>https://github.com/Jorgen-VikingGod/HybridSlicer/releases/tag/v0.31.0</url>
+    </release>
     <release version="0.30.2" date="2026-12-14">
       <description>
         <p>HybridSlicer now runs on the newest versions of the libraries behind its window, menus, dialogs and update check. Printer instructions are unchanged.</p>
