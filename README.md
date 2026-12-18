@@ -133,7 +133,7 @@ Craft apps.
   length, with branches, cross-bracing and a raft, plus hand-placed supports
 - A check that warns about any part that would start in mid-air
 - Hollowing with chosen wall thickness and an optional inner lattice, plus drain holes placed at the lowest
-  point or by hand
+  point or by hand: round, oval or funnel-shaped, as deep as you set them
 - A check for resin trapped inside the print
 - Edge smoothing (anti-aliasing), bottom and transition layers, elephant-foot correction
 - Layer picture viewer, lit-area chart, print time, volume and cost
