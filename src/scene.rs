@@ -698,8 +698,10 @@ impl OrientReport {
     /// Lower is better.
     fn score(&self, total_area: f32, tallest: f32) -> f32 {
         let a = total_area.max(1e-3);
-        (self.overhang * 2.0 + self.base * 3.0 + self.roof * 4.0 + self.peel + self.supported) / a
-            + 0.5 * self.height / tallest.max(1e-3)
+        // The largest layer and the supports decide whether a print holds; height only
+        // costs time, so it weighs little.
+        (self.overhang * 2.0 + self.base * 3.0 + self.roof * 4.0 + self.peel * 2.0 + self.supported * 2.0) / a
+            + 0.15 * self.height / tallest.max(1e-3)
             + 0.3 * (self.slender - 1.5).max(0.0)
     }
 }
@@ -1187,6 +1189,22 @@ mod tests {
         assert!((20.0..=70.0).contains(&a), "rod leans {a}°");
         assert!(after.height < before.height * 0.9 && after.slender < before.slender * 0.5, "{after:?}");
         assert!(after.peel < 80.0 * 6.0 * 0.5, "largest layer {}", after.peel);
+    }
+
+    #[test]
+    fn resin_orient_stands_a_figure_on_its_base_and_leans_it() {
+        // A miniature: a body on a round base. Lying down, its widest layers pull hardest on
+        // the film; it should rather stand and lean, though that makes the print taller.
+        let mut m = crate::mesh::make_cylinder(30.0, 4.0, 48);
+        m.append(&make_box(Vec3::new(50.0, 30.0, 140.0)).transformed(&Mat4::from_translation(Vec3::new(0.0, 0.0, 72.0))));
+        let mut fig = PlateObject::new("figure", m);
+        fig.rot = Quat::from_rotation_x(90f32.to_radians());
+        let lying = orient_report(&fig);
+        fig.rot = auto_orient(&fig, OrientGoal::ResinTilt);
+        let after = orient_report(&fig);
+        let a = lean(&fig, Vec3::Z);
+        assert!((25.0..=65.0).contains(&a), "the figure leans {a}° from upright");
+        assert!(after.peel < lying.peel * 0.75, "largest layer {} -> {}", lying.peel, after.peel);
     }
 
     /// How far a direction fixed in the model leans from straight up, in degrees.
