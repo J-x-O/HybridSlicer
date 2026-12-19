@@ -932,3 +932,46 @@ Place again	Neu setzen	Placer à nouveau	Colocar de nuevo
 Place the automatic supports again with the settings shown. Supports placed by hand or with their own sizes stay.	Die automatischen Stützen mit den angezeigten Einstellungen neu setzen. Von Hand gesetzte Stützen und solche mit eigenen Größen bleiben.	Placer à nouveau les supports automatiques avec les réglages affichés. Les supports placés à la main ou avec leurs propres tailles restent.	Volver a colocar los soportes automáticos con los ajustes mostrados. Los soportes colocados a mano o con tamaños propios se mantienen.
 Placed {count} supports.	{count} Stützen gesetzt.	{count} supports placés.	{count} soportes colocados.
 {count} supports keep their own sizes. The strength only applies to the others and to supports added next.	{count} Stützen behalten ihre eigenen Größen. Die Festigkeit gilt nur für die anderen und für Stützen, die als Nächstes hinzukommen.	{count} supports gardent leurs propres tailles. La solidité ne s'applique qu'aux autres et aux supports ajoutés ensuite.	{count} soportes mantienen sus propios tamaños. La resistencia solo se aplica a los demás y a los soportes que se añadan después.
+About {app}	Über {app}	À propos de {app}	Acerca de {app}
+About	Über	À propos	Acerca de
+Contributors	Mitwirkende	Contributeurs	Colaboradores
+Models	Modelle	Modèles	Modelos
+OK	OK	OK	OK
+Version {version}	Version {version}	Version {version}	Versión {version}
+Show	Anzeigen	Afficher	Mostrar
+Username	Benutzername	Nom d'utilisateur	Nombre de usuario
+Display name	Anzeigename	Nom affiché	Nombre visible
+Real name	Echter Name	Vrai nom	Nombre real
+Sort	Sortieren	Trier	Ordenar
+Reverse the order	Reihenfolge umkehren	Inverser l'ordre	Invertir el orden
+Grab bag	Wühlkiste	Pêle-mêle	Mezcla
+Table	Tabelle	Tableau	Tabla
+{contributors} · {commits}	{contributors} · {commits}	{contributors} · {commits}	{contributors} · {commits}
+{n} contributors	{n} Mitwirkende	{n} contributeur(s)	{n} colaborador(es)
+No contributor data was built into this copy.	Diese Kopie enthält keine Liste der Mitwirkenden.	Cette copie ne contient pas de liste des contributeurs.	Esta copia no incluye la lista de colaboradores.
+No model credits were built into this copy.	Diese Kopie enthält keine Liste der KI-Modelle.	Cette copie ne contient pas de liste des modèles d'IA.	Esta copia no incluye la lista de modelos de IA.
+Name (A–Z)	Name (A–Z)	Nom (A–Z)	Nombre (A–Z)
+Merged PRs	Übernommene PRs	PR fusionnées	PR fusionadas
+Commits	Commits	Commits	Commits
+Lines added	Hinzugefügte Zeilen	Lignes ajoutées	Líneas añadidas
+Lines deleted	Gelöschte Zeilen	Lignes supprimées	Líneas eliminadas
+Line delta	Zeilendifferenz	Différence de lignes	Diferencia de líneas
+Binary assets added	Hinzugefügte Binärdateien	Fichiers binaires ajoutés	Archivos binarios añadidos
+Binary assets removed	Entfernte Binärdateien	Fichiers binaires supprimés	Archivos binarios eliminados
+First commit	Erster Commit	Premier commit	Primer commit
+Last commit	Letzter Commit	Dernier commit	Último commit
+PRs	PRs	PR	PR
+First	Erster	Premier	Primero
+Last	Letzter	Dernier	Último
+Company	Firma	Entreprise	Empresa
+Model	Modell	Modèle	Modelo
+% of all commits	% aller Commits	% de tous les commits	% de todos los commits
+Lines +/−	Zeilen +/−	Lignes +/−	Líneas +/−
+{n} PRs	{n} PR(s)	{n} PR	{n} PR
+{n} commits	{n} Commit(s)	{n} commit(s)	{n} commit(s)
+Graphics: {adapter}	Grafik: {adapter}	Graphismes : {adapter}	Gráficos: {adapter}
+Processor threads: {count}	Prozessor-Threads: {count}	Threads du processeur : {count}	Hilos del procesador: {count}
+Settings folder: {path}	Einstellungsordner: {path}	Dossier des réglages : {path}	Carpeta de ajustes: {path}
+HybridSlicer website	HybridSlicer-Website	Site web de HybridSlicer	Sitio web de HybridSlicer
+Source code on GitHub	Quellcode auf GitHub	Code source sur GitHub	Código fuente en GitHub
+By Jürgen Könnemann and contributors. MIT OR Apache-2.0.	Von Jürgen Könnemann und Mitwirkenden. MIT OR Apache-2.0.	Par Jürgen Könnemann et les contributeurs. MIT OR Apache-2.0.	Por Jürgen Könnemann y colaboradores. MIT OR Apache-2.0.
