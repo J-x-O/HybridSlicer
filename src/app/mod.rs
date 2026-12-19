@@ -1,6 +1,7 @@
 //! The window: holds what's on the plate and the chosen settings, and hands
 //! heavy work to background threads so the interface never freezes.
 
+mod about;
 mod actions;
 mod calibrate;
 mod context;
@@ -383,7 +384,9 @@ pub struct App {
     /// The range dialog of a calibration print, while it is open.
     pub cal_setup: Option<crate::shapes::CalSetup>,
     pub library: library::LibraryPicker,
+    /// Help › About was asked for, or is open.
     pub show_about: bool,
+    pub about: about::About,
     /// New releases: the check, its dialogs and the update (`updates.rs`).
     pub updates: updates::Updates,
     pub show_shortcuts: bool,
@@ -582,6 +585,7 @@ impl App {
             cal_setup: None,
             library: Default::default(),
             show_about: false,
+            about: Default::default(),
             updates: updates::Updates::default(),
             show_shortcuts: false,
             show_note: false,
@@ -1024,6 +1028,8 @@ impl eframe::App for App {
                 self.central(ui, frame);
             });
         self.windows(ui);
+        // Help › About, on its own dialog host like the updater's.
+        self.about.show(ui, &mut self.show_about, &self.gpu_label);
         // The updater's dialogs, over the window. An update waits while a slice or an export runs.
         match self.updates.show(ui, self.prefs.updates.check_at_start, self.job.is_none()) {
             Some(updates::Wish::OpenUrl(url)) => updates::open_in_browser(&url),

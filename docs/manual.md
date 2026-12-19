@@ -689,6 +689,8 @@ You can change the keys in **Help → Keyboard shortcuts**. Each command has a r
 
 **Updates.** **Help → Check for updates…** looks for a newer release. When there is one, a window shows what is new and offers **Update and Restart**: the program downloads the new version, checks it against the checksum GitHub publishes, installs it the way it was installed (the `.dmg`, the AppImage, or the `.deb`, which asks for your password) and starts again. Where it can't install itself (the Windows installer, the Flatpak file, a copy built from source) it offers **Download** instead. **Later** puts the window away. The program also looks once at start, quietly, and only says something when there is a new version; **Help → Check for updates at start** turns that off.
 
+**About.** **Help → About HybridSlicer** shows the version, links to the [website](https://hybridslicer.de) and the source code, and the graphics card, processor threads and settings folder, which help in a bug report. **Contributors** lists everyone who has worked on HybridSlicer, by GitHub username (or by the name they chose, if they added one), as a bag of names or as a table you can sort. **Models** lists the AI models that helped write the code.
+
 # Command line
 
 Run `hybridslicer --help` for every option. Useful ones:

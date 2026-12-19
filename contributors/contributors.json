@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "repo": "Jorgen-VikingGod/HybridSlicer",
+  "branch": "main",
+  "head": "e5b63dc9646c47448806ba6183f145090328b31b",
+  "head_date": "2026-12-19T14:26:22+01:00",
+  "commits": 301,
+  "unattributed_commits": 0,
+  "contributors": [
+    {
+      "login": "Jorgen-VikingGod",
+      "prs": 196,
+      "commits": 296,
+      "lines_added": 84830,
+      "lines_deleted": 7907,
+      "binary_added": 52,
+      "binary_deleted": 1,
+      "first_commit": "2026-11-02T16:59:07Z",
+      "last_commit": "2026-12-18T08:07:21Z",
+      "real_name": "Jürgen Könnemann",
+      "display_name": "Jorgen-VikingGod"
+    },
+    {
+      "login": "LubomirBednar",
+      "prs": 4,
+      "commits": 5,
+      "lines_added": 429,
+      "lines_deleted": 75,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-17T19:31:19Z",
+      "last_commit": "2026-12-19T08:31:45Z",
+      "real_name": null,
+      "display_name": null
+    }
+  ],
+  "models": [
+    {
+      "company": "Anthropic",
+      "model": "Claude Opus",
+      "version": "5.5",
+      "commits": 169,
+      "lines_added": 39288,
+      "lines_deleted": 5940
+    },
+    {
+      "company": "Anthropic",
+      "model": "Claude Sonnet",
+      "version": "5.5",
+      "commits": 123,
+      "lines_added": 23149,
+      "lines_deleted": 1940
+    }
+  ]
+}

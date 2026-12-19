@@ -415,17 +415,6 @@ impl App {
     pub fn windows(&mut self, ui: &mut egui::Ui) {
         use craft_ui::sections::DialogRole;
         let ctx = ui.ctx().clone();
-        let mut open = self.show_about;
-        dialog(ui, "About HybridSlicer", &mut open, 380.0, vec![], |ui| {
-            ui.label(RichText::new(format!("HybridSlicer {}", env!("CARGO_PKG_VERSION"))).strong());
-            ui.label(crate::i18n::tr("A hybrid slicer for filament (FDM) and resin printers."));
-            ui.label(RichText::new(crate::i18n::tr("Author: Jürgen Könnemann")).strong());
-            ui.add_space(6.0);
-            ui.label(RichText::new(format!("Graphics: {}", self.gpu_label)).color(ui_dim()));
-            ui.label(RichText::new(format!("Processor threads: {}", rayon::current_num_threads())).color(ui_dim()));
-            ui.label(RichText::new(format!("Settings folder: {}", config_dir().display())).color(ui_dim()));
-        });
-        self.show_about = open;
 
         let mut open = self.show_shortcuts;
         // Escape while a key is awaited only stops waiting (`shortcut_editor`); the list stays.

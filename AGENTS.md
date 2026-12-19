@@ -61,6 +61,7 @@ Every file starts with a `//!` comment saying what it is for; read it first.
 | `docs/manual.md` | The user manual; pictures in `docs/manual/images/`, remade by `docs/make-pictures.sh` |
 | `release-notes/vX.Y.Z.md` | One file per release |
 | `packaging/` | Flatpak manifest and metadata, apt repository, release signing key |
+| `contributors/` | The About window's credits: `contributors.json`, made by `update.py` from git and GitHub, and `people.toml`, the names contributors chose to show |
 | `website/` | The hybridslicer.de site: `build.py` makes it from the manual, README, release notes, `Cargo.toml` and the pictures (see `website/README.md`). It reads the `<details>` blocks under README's `## Features` and the commands under `## Download`, so keep their shape |
 
 Shared libraries come from `storytold/craft-libs` (`craft-*` crates), all pinned to **one**
@@ -178,6 +179,8 @@ release is named `HybridSlicer X.Y.Z`.
      List the fixed issues, with their names and links, in the release pull request's
      description too.
 3. **Bump the version** in one commit named `Release X.Y.Z`:
+   - `contributors/contributors.json`: run `python3 contributors/update.py` (needs `gh`) so
+     the About window credits everyone up to this release;
    - `Cargo.toml` (`version = "X.Y.Z"`) and `Cargo.lock` (run `cargo build` so the lock
      file follows);
    - `README.md`: the Flatpak file name in the install example
