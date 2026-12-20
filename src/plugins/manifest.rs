@@ -1,0 +1,574 @@
+//! A plugin's manifest: what it is called, what kind of work it does, the values it takes and
+//! what it adds to the window. Every plugin carries one as JSON (see `docs/plugins.md`); this
+//! reads it, checks it, and checks the values a print gives a plugin against it.
+
+use serde::Deserialize;
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
+
+/// The ABI version this host speaks (`hs_abi_version`).
+pub const ABI: u32 = 1;
+/// The highest plugin API level this host offers. Level 2 adds the host imports.
+pub const API: u32 = 2;
+/// The longest manifest the host reads.
+pub const MAX_MANIFEST: usize = 64 * 1024;
+
+/// What a plugin does, which decides when it runs and what it is given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Kind {
+    /// Changes the finished G-code of a filament print.
+    Gcode,
+    /// Changes the paths of each layer of a filament print before the G-code is written.
+    FdmLayers,
+    /// Changes each layer's exposure and lift of a resin print.
+    ResinLayers,
+    /// Makes a model from its values.
+    Generator,
+    /// Changes the selected model.
+    MeshTool,
+    /// Writes the print in a file format of its own.
+    Exporter,
+    /// Only adds cards, menu items or toolbar buttons.
+    Ui,
+}
+
+impl Kind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Kind::Gcode => "G-code post-processor",
+            Kind::FdmLayers => "Filament layer modifier",
+            Kind::ResinLayers => "Resin layer modifier",
+            Kind::Generator => "Model generator",
+            Kind::MeshTool => "Model tool",
+            Kind::Exporter => "File format",
+            Kind::Ui => "Window extension",
+        }
+    }
+
+    /// Whether it runs as part of slicing, and so has a "Use" switch per print.
+    pub fn runs_in_slice(self) -> bool {
+        matches!(self, Kind::Gcode | Kind::FdmLayers | Kind::ResinLayers)
+    }
+}
+
+/// How a G-code plugin is handed the file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GcodeMode {
+    /// One call per layer (and one for the start block), run side by side.
+    #[default]
+    Layers,
+    /// One call with the whole file.
+    Whole,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ParamType {
+    Number,
+    Int,
+    Bool,
+    Choice,
+    String,
+    Color,
+}
+
+/// One value a plugin takes, shown as a settings row.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Param {
+    #[serde(rename = "type")]
+    pub kind: ParamType,
+    #[serde(default)]
+    pub default: Option<Value>,
+    #[serde(default)]
+    pub min: Option<f64>,
+    #[serde(default)]
+    pub max: Option<f64>,
+    #[serde(default)]
+    pub options: Vec<String>,
+    #[serde(default)]
+    pub unit: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub tip: String,
+    #[serde(default)]
+    pub advanced: bool,
+    /// A heading for the rows from here on; read but not drawn yet.
+    #[serde(default)]
+    #[allow(dead_code)]
+    pub section: String,
+    #[serde(default, rename = "maxLength")]
+    pub max_length: Option<usize>,
+}
+
+impl Param {
+    /// The value the row starts with: the manifest's default, else the plainest value of its type.
+    pub fn default_value(&self) -> Value {
+        if let Some(v) = &self.default {
+            return v.clone();
+        }
+        match self.kind {
+            ParamType::Number => Value::from(self.min.unwrap_or(0.0).max(0.0).min(self.max.unwrap_or(f64::MAX))),
+            ParamType::Int => Value::from(self.min.unwrap_or(0.0).max(0.0).min(self.max.unwrap_or(f64::MAX)).round() as i64),
+            ParamType::Bool => Value::Bool(false),
+            ParamType::Choice => Value::String(self.options.first().cloned().unwrap_or_default()),
+            ParamType::String => Value::String(String::new()),
+            ParamType::Color => Value::String("#ffffff".into()),
+        }
+    }
+
+    /// Checks one value and brings numbers into range. `None` means the value is wrong.
+    pub fn check(&self, v: &Value) -> Option<Value> {
+        let clamp = |x: f64| x.max(self.min.unwrap_or(f64::MIN)).min(self.max.unwrap_or(f64::MAX));
+        match self.kind {
+            ParamType::Number => v.as_f64().filter(|x| x.is_finite()).map(|x| Value::from(clamp(x))),
+            ParamType::Int => v.as_f64().filter(|x| x.is_finite()).map(|x| Value::from(clamp(x.round()).round() as i64)),
+            ParamType::Bool => v.as_bool().map(Value::Bool),
+            ParamType::Choice => v.as_str().filter(|s| self.options.iter().any(|o| o == s)).map(|s| Value::String(s.into())),
+            ParamType::String => v.as_str().filter(|s| self.max_length.is_none_or(|n| s.chars().count() <= n)).map(|s| Value::String(s.into())),
+            ParamType::Color => v.as_str().filter(|s| is_colour(s)).map(|s| Value::String(s.to_ascii_lowercase())),
+        }
+    }
+}
+
+fn is_colour(s: &str) -> bool {
+    s.len() == 7 && s.starts_with('#') && s[1..].chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// The params in the order the manifest lists them, which is the order of the rows.
+#[derive(Clone, Debug, Default)]
+pub struct Params(pub Vec<(String, Param)>);
+
+impl Params {
+    pub fn get(&self, name: &str) -> Option<&Param> {
+        self.0.iter().find(|(n, _)| n == name).map(|(_, p)| p)
+    }
+}
+
+impl<'de> Deserialize<'de> for Params {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Ordered;
+        impl<'de> serde::de::Visitor<'de> for Ordered {
+            type Value = Params;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("an object of params")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Params, A::Error> {
+                let mut out = Vec::new();
+                while let Some((k, v)) = map.next_entry::<String, Param>()? {
+                    if out.iter().any(|(n, _): &(String, Param)| *n == k) {
+                        return Err(serde::de::Error::custom(format!("the param {k} is listed twice")));
+                    }
+                    out.push((k, v));
+                }
+                Ok(Params(out))
+            }
+        }
+        d.deserialize_map(Ordered)
+    }
+}
+
+/// Where a card goes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Place {
+    /// The left panel, after the print settings.
+    #[default]
+    Settings,
+    /// The right panel while preparing, after the model tools.
+    Object,
+    /// The right panel with the sliced result.
+    Results,
+}
+
+/// Which kind of printer a card shows for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Printer {
+    Fdm,
+    Resin,
+    #[default]
+    Both,
+}
+
+impl Printer {
+    pub fn shows(self, resin: bool) -> bool {
+        match self {
+            Printer::Both => true,
+            Printer::Fdm => !resin,
+            Printer::Resin => resin,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Card {
+    pub id: String,
+    pub title: String,
+    #[serde(default, rename = "where")]
+    pub place: Place,
+    #[serde(default)]
+    pub printer: Printer,
+    /// The params it shows as rows, drawn by the host.
+    #[serde(default)]
+    pub params: Vec<String>,
+    /// Its items come from the plugin's `hs_event`.
+    #[serde(default)]
+    pub dynamic: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MenuItem {
+    pub id: String,
+    pub label: String,
+    /// `Plugins` (the default), `Add` or `Calibrate`.
+    #[serde(default = "plugins_menu")]
+    pub menu: String,
+}
+
+fn plugins_menu() -> String {
+    "Plugins".into()
+}
+
+/// A toolbar button; read and checked, drawn once the `ui` kind arrives.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code)]
+pub struct ToolbarButton {
+    pub id: String,
+    #[serde(default)]
+    pub icon: String,
+    #[serde(default)]
+    pub tip: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Contributions {
+    #[serde(default)]
+    pub cards: Vec<Card>,
+    #[serde(default)]
+    pub menu: Vec<MenuItem>,
+    #[serde(default)]
+    pub toolbar: Vec<ToolbarButton>,
+}
+
+/// What a plugin may do beyond its own work. The person agrees to these when installing it.
+pub const PERMISSIONS: &[&str] = &["progress", "settings", "commands", "ui.card", "ui.menu", "ui.toolbar"];
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Manifest {
+    #[serde(default = "one")]
+    pub abi: u32,
+    #[serde(default = "one")]
+    pub api: u32,
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub description: String,
+    /// The HybridSlicer versions it works with, like `>=0.33.0`.
+    #[serde(default)]
+    pub hybridslicer: String,
+    pub kind: Kind,
+    #[serde(default)]
+    pub mode: GcodeMode,
+    #[serde(default)]
+    pub params: Params,
+    #[serde(default)]
+    pub contributes: Contributions,
+    #[serde(default)]
+    pub permissions: Vec<String>,
+    #[serde(default, rename = "commandAllowlist")]
+    pub command_allowlist: Vec<String>,
+    /// File name endings an exporter writes, without the dot.
+    #[serde(default)]
+    pub extensions: Vec<String>,
+    /// Its own text in other languages, keyed by language and then by the English text.
+    #[serde(default)]
+    pub translations: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+fn one() -> u32 {
+    1
+}
+
+impl Manifest {
+    /// Reads and checks a manifest.
+    pub fn parse(text: &[u8]) -> Result<Manifest, String> {
+        if text.len() > MAX_MANIFEST {
+            return Err(format!("The manifest is longer than {} KiB.", MAX_MANIFEST / 1024));
+        }
+        let m: Manifest = serde_json::from_slice(text).map_err(|e| format!("The manifest can't be read: {e}"))?;
+        m.check()?;
+        Ok(m)
+    }
+
+    fn check(&self) -> Result<(), String> {
+        if self.abi != ABI {
+            return Err(format!("The plugin is made for plugin ABI {}, and this HybridSlicer speaks ABI {ABI}.", self.abi));
+        }
+        if self.api == 0 || self.api > API {
+            return Err(format!("The plugin needs plugin API level {}, and this HybridSlicer offers up to {API}.", self.api));
+        }
+        if !is_id(&self.id) {
+            return Err("The plugin id must be 1 to 64 letters, digits, dots, dashes or underscores.".into());
+        }
+        check_label("name", &self.name)?;
+        if self.version.is_empty() || self.version.len() > 32 {
+            return Err("The plugin needs a version of at most 32 characters.".into());
+        }
+        if !self.hybridslicer.is_empty() && !version_fits(&self.hybridslicer, env!("CARGO_PKG_VERSION"))? {
+            return Err(format!("The plugin needs HybridSlicer {}; this is {}.", self.hybridslicer, env!("CARGO_PKG_VERSION")));
+        }
+        for (name, p) in &self.params.0 {
+            check_param(name, p)?;
+        }
+        for c in &self.contributes.cards {
+            if !is_id(&c.id) {
+                return Err(format!("The card id {:?} must be 1 to 64 letters, digits, dots, dashes or underscores.", c.id));
+            }
+            check_label("card title", &c.title)?;
+            for p in &c.params {
+                if self.params.get(p).is_none() {
+                    return Err(format!("The card {} shows the param {p}, which the manifest doesn't list.", c.id));
+                }
+            }
+            if c.dynamic {
+                self.needs("ui.card", "a card whose items come from the plugin")?;
+            }
+        }
+        for m in &self.contributes.menu {
+            if !is_id(&m.id) {
+                return Err(format!("The menu item id {:?} must be 1 to 64 letters, digits, dots, dashes or underscores.", m.id));
+            }
+            check_label("menu label", &m.label)?;
+            if !["Plugins", "Add", "Calibrate"].contains(&m.menu.as_str()) {
+                return Err(format!("The menu item {} goes into {:?}; it can go into Plugins, Add or Calibrate.", m.id, m.menu));
+            }
+        }
+        for b in &self.contributes.toolbar {
+            if !is_id(&b.id) {
+                return Err(format!("The toolbar button id {:?} must be 1 to 64 letters, digits, dots, dashes or underscores.", b.id));
+            }
+        }
+        if !self.contributes.menu.is_empty() && !matches!(self.kind, Kind::Generator | Kind::MeshTool) {
+            self.needs("ui.menu", "menu items")?;
+        }
+        if !self.contributes.toolbar.is_empty() && !matches!(self.kind, Kind::Generator | Kind::MeshTool) {
+            self.needs("ui.toolbar", "toolbar buttons")?;
+        }
+        for p in &self.permissions {
+            if !PERMISSIONS.contains(&p.as_str()) {
+                return Err(format!("The permission {p:?} doesn't exist. Plugins may ask for: {}.", PERMISSIONS.join(", ")));
+            }
+        }
+        if !self.command_allowlist.is_empty() {
+            self.needs("commands", "running commands")?;
+        }
+        for c in &self.command_allowlist {
+            if !super::commands::ALLOWED.contains(&c.as_str()) {
+                return Err(format!("The plugin asks to run {c:?}, which plugins can't run. They may run: {}.", super::commands::ALLOWED.join(", ")));
+            }
+        }
+        if self.kind == Kind::Exporter {
+            if self.extensions.is_empty() {
+                return Err("A file format plugin must list the file name endings it writes in \"extensions\".".into());
+            }
+            if let Some(e) = self.extensions.iter().find(|e| e.is_empty() || e.len() > 16 || !e.chars().all(|c| c.is_ascii_alphanumeric())) {
+                return Err(format!("The file name ending {e:?} must be 1 to 16 letters or digits, without the dot."));
+            }
+        }
+        Ok(())
+    }
+
+    fn needs(&self, permission: &str, what: &str) -> Result<(), String> {
+        if self.permissions.iter().any(|p| p == permission) {
+            Ok(())
+        } else {
+            Err(format!("The plugin has {what}, so its permissions must list {permission:?}."))
+        }
+    }
+
+    pub fn has(&self, permission: &str) -> bool {
+        self.permissions.iter().any(|p| p == permission)
+    }
+
+    /// The values a print gives the plugin, checked: missing ones take their default, numbers are
+    /// brought into range, and a wrong type or an unknown choice is an error. Values the manifest
+    /// doesn't list are left out.
+    pub fn resolve(&self, given: &Map<String, Value>) -> Result<Map<String, Value>, String> {
+        let mut out = Map::new();
+        for (name, p) in &self.params.0 {
+            let v = match given.get(name) {
+                Some(v) => p.check(v).ok_or_else(|| format!("{}: the value of {} doesn't fit ({v}).", self.name, p.shown_name(name)))?,
+                None => p.default_value(),
+            };
+            out.insert(name.clone(), v);
+        }
+        Ok(out)
+    }
+
+    /// The plugin's own text in the interface language, or the text as written.
+    pub fn tr<'a>(&'a self, text: &'a str) -> &'a str {
+        self.translations.get(crate::i18n::I18N.code(crate::i18n::lang())).and_then(|t| t.get(text)).map(|s| s.as_str()).unwrap_or(text)
+    }
+}
+
+impl Param {
+    pub fn shown_name<'a>(&'a self, name: &'a str) -> &'a str {
+        if self.label.is_empty() { name } else { &self.label }
+    }
+}
+
+pub fn is_id(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+fn check_label(what: &str, s: &str) -> Result<(), String> {
+    let n = s.chars().count();
+    if s.trim().is_empty() || n > 64 {
+        return Err(format!("The {what} must be 1 to 64 characters."));
+    }
+    if s.chars().any(|c| c.is_control() || matches!(c, '\u{200b}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}' | '\u{ad}')) {
+        return Err(format!("The {what} {s:?} holds invisible or control characters."));
+    }
+    Ok(())
+}
+
+fn check_param(name: &str, p: &Param) -> Result<(), String> {
+    if name.is_empty() || name.len() > 64 || name.starts_with('_') || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Err(format!("The param name {name:?} must be letters, digits and underscores, not starting with one."));
+    }
+    if let (Some(lo), Some(hi)) = (p.min, p.max) {
+        if lo > hi {
+            return Err(format!("The param {name} has a min above its max."));
+        }
+    }
+    if p.kind == ParamType::Choice && p.options.is_empty() {
+        return Err(format!("The param {name} is a choice with no options."));
+    }
+    if let Some(d) = &p.default {
+        let same_number = matches!(p.kind, ParamType::Number | ParamType::Int) && p.check(d).is_some_and(|c| c.as_f64() == d.as_f64());
+        if p.check(d).as_ref() != Some(d) && !same_number {
+            return Err(format!("The default of the param {name} doesn't fit its type or range."));
+        }
+    }
+    if !p.label.is_empty() {
+        check_label("param label", &p.label)?;
+    }
+    Ok(())
+}
+
+/// Whether `version` meets a requirement like `>=0.33.0`, `0.33` or `>=0.33.0, <0.40`.
+fn version_fits(req: &str, version: &str) -> Result<bool, String> {
+    let parse = |s: &str| -> Option<(u32, u32, u32)> {
+        let mut it = s.trim().split('.').map(|p| p.parse::<u32>().ok());
+        Some((it.next()??, it.next().unwrap_or(Some(0))?, it.next().unwrap_or(Some(0))?))
+    };
+    let have = parse(version).ok_or("bad own version")?;
+    for part in req.split(',') {
+        let part = part.trim();
+        let (op, rest) = ["<=", ">=", "<", ">", "="].iter().find_map(|op| part.strip_prefix(op).map(|r| (*op, r))).unwrap_or(("=", part));
+        let want = parse(rest).ok_or_else(|| format!("The version requirement {req:?} can't be read; write it like \">=0.33.0\"."))?;
+        let ok = match op {
+            "<=" => have <= want,
+            ">=" => have >= want,
+            "<" => have < want,
+            ">" => have > want,
+            _ => have == want,
+        };
+        if !ok {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn manifest(extra: Value) -> Result<Manifest, String> {
+        let mut m = json!({"id": "org.example.test", "name": "Test", "version": "1.0.0", "kind": "gcode"});
+        for (k, v) in extra.as_object().unwrap() {
+            m[k] = v.clone();
+        }
+        Manifest::parse(m.to_string().as_bytes())
+    }
+
+    #[test]
+    fn a_plain_manifest_reads() {
+        let m = manifest(json!({})).unwrap();
+        assert_eq!(m.kind, Kind::Gcode);
+        assert_eq!(m.mode, GcodeMode::Layers);
+        assert_eq!((m.abi, m.api), (1, 1));
+    }
+
+    #[test]
+    fn bad_ids_kinds_and_commands_are_refused() {
+        assert!(manifest(json!({"id": "has space"})).unwrap_err().contains("id"));
+        assert!(manifest(json!({"id": ""})).is_err());
+        assert!(manifest(json!({"kind": "teleporter"})).unwrap_err().contains("can't be read"));
+        assert!(manifest(json!({"permissions": ["network"]})).unwrap_err().contains("doesn't exist"));
+        assert!(manifest(json!({"commandAllowlist": ["slice.start"]})).unwrap_err().contains("\"commands\""));
+        assert!(manifest(json!({"permissions": ["commands"], "commandAllowlist": ["file.delete"]})).unwrap_err().contains("can't run"));
+        assert!(manifest(json!({"permissions": ["commands"], "commandAllowlist": ["slice.start"]})).is_ok());
+        assert!(manifest(json!({"abi": 2})).unwrap_err().contains("ABI"));
+        assert!(manifest(json!({"api": 3})).unwrap_err().contains("API"));
+        assert!(manifest(json!({"name": "Bad\u{202e}name"})).unwrap_err().contains("invisible"));
+        assert!(manifest(json!({"hybridslicer": ">=99.0.0"})).unwrap_err().contains("needs HybridSlicer"));
+        assert!(manifest(json!({"kind": "exporter"})).unwrap_err().contains("extensions"));
+    }
+
+    #[test]
+    fn params_keep_their_order_and_resolve_against_the_schema() {
+        // Written out as text: `json!` would sort the keys before the manifest saw them.
+        let text = r#"{"id": "org.example.test", "name": "Test", "version": "1.0.0", "kind": "gcode", "params": {
+            "zeta": {"type": "number", "min": 0, "max": 10, "default": 5},
+            "alpha": {"type": "choice", "options": ["a", "b"], "default": "b"},
+            "count": {"type": "int", "min": 1, "max": 4}
+        }}"#;
+        let m = Manifest::parse(text.as_bytes()).unwrap();
+        let names: Vec<&str> = m.params.0.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["zeta", "alpha", "count"]);
+        let given = json!({"zeta": 50, "count": 2.6, "stranger": 1});
+        let r = m.resolve(given.as_object().unwrap()).unwrap();
+        assert_eq!(r["zeta"], json!(10.0), "numbers are brought into range");
+        assert_eq!(r["alpha"], json!("b"), "missing values take their default");
+        assert_eq!(r["count"], json!(3), "whole numbers are rounded");
+        assert!(!r.contains_key("stranger"));
+        assert!(m.resolve(json!({"alpha": "c"}).as_object().unwrap()).is_err());
+        assert!(m.resolve(json!({"zeta": "five"}).as_object().unwrap()).is_err());
+    }
+
+    #[test]
+    fn param_schemas_are_checked() {
+        assert!(manifest(json!({"params": {"_x": {"type": "bool"}}})).is_err());
+        assert!(manifest(json!({"params": {"x": {"type": "number", "min": 5, "max": 1}}})).is_err());
+        assert!(manifest(json!({"params": {"x": {"type": "choice"}}})).is_err());
+        assert!(manifest(json!({"params": {"x": {"type": "number", "max": 1, "default": 3}}})).is_err());
+        assert!(manifest(json!({"params": {"x": {"type": "bool", "colour": true}}})).is_err());
+        assert!(manifest(json!({"contributes": {"cards": [{"id": "c", "title": "C", "params": ["nope"]}]}})).unwrap_err().contains("nope"));
+        assert!(manifest(json!({"contributes": {"cards": [{"id": "c", "title": "C", "dynamic": true}]}})).unwrap_err().contains("ui.card"));
+    }
+
+    #[test]
+    fn version_requirements() {
+        assert!(version_fits(">=0.33.0", "0.33.0").unwrap());
+        assert!(!version_fits(">=0.33.0", "0.32.9").unwrap());
+        assert!(version_fits(">=0.30, <0.40", "0.33.1").unwrap());
+        assert!(!version_fits(">=0.30, <0.40", "0.40.0").unwrap());
+        assert!(version_fits("0.33", "0.33.0").unwrap());
+        assert!(version_fits("x", "0.33.0").is_err());
+    }
+}

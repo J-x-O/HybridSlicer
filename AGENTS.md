@@ -57,6 +57,8 @@ Every file starts with a `//!` comment saying what it is for; read it first.
 | `src/mesh.rs` | Triangle meshes: loading, repair, BVH ray casts, `triangulate`, primitives |
 | `src/slicing.rs` | Cutting meshes into layers, shared by both slicers |
 | `src/mcp/` | The MCP server behind `--mcp` (`tools.rs` lists what agents can call) |
+| `src/plugins/` | Plugins: WebAssembly modules run in a wasmi sandbox (`manifest.rs`, `sandbox.rs`, `hooks/`); the window side is `src/app/plugins.rs` |
+| `plugins/` | Not built with the app: the plugin SDK (`sdk/`), example plugins and `AGENTS.md` for writing one |
 | `src/i18n/translations.tsv` | Interface text: English, German, French, Spanish, tab-separated |
 | `docs/manual.md` | The user manual; pictures in `docs/manual/images/`, remade by `docs/make-pictures.sh` |
 | `release-notes/vX.Y.Z.md` | One file per release |
@@ -119,6 +121,23 @@ new dependency or code of our own when one does the job.
 6. If it maps to an OrcaSlicer or Bambu Studio setting, handle it in `src/import.rs`.
 
 Changing a default changes what new prints come out as. Say so in the release notes.
+
+## Plugins
+
+The contract for plugin authors is `docs/plugins.md`. To write a plugin, follow
+`plugins/AGENTS.md`. When you work on the host itself:
+
+- A new plugin kind needs a manifest check (`src/plugins/manifest.rs`), a hook in
+  `src/plugins/hooks/` called from the slicer or the window, a test that builds its plugin from
+  WebAssembly text (`plugins::testing`), and its section in `docs/plugins.md`.
+- A new command for plugins goes into `commands::ALLOWED`, with its row in `docs/plugins.md`.
+  It must never read or write a file, change the person's preferences or touch another plugin.
+- Printer output with no plugin turned on must stay byte-identical; `fdm::slice` is
+  `slice_with` with no plugins.
+- A plugin's own text isn't in `translations.tsv`: it brings its own `translations`. The
+  window's text about plugins is in the table as usual.
+- `--plugin-check` and `--plugin-run` drive plugins without the menus; prefer them in tests and
+  when checking a change by hand.
 
 ## Interface text
 

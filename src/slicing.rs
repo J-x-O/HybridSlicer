@@ -337,6 +337,11 @@ impl Progress {
     pub fn cancelled(&self) -> bool {
         self.inner.cancel.load(Ordering::Relaxed)
     }
+    /// The cancel button, for plugins: a plugin that is running stops when it is pressed.
+    pub fn plugin_hooks(&self) -> crate::plugins::sandbox::Hooks {
+        let p = self.clone();
+        crate::plugins::sandbox::Hooks { cancelled: Some(Arc::new(move || p.cancelled())), progress: None }
+    }
 }
 
 /// Slice a mesh at many planes in parallel, returning loops per plane.

@@ -172,6 +172,7 @@ impl App {
             Menu::new(tr("View"), view).english("View").role(MenuRole::View),
             Menu::new(tr("Add"), add).english("Add"),
             Menu::new(tr("Calibrate"), calibrate).english("Calibrate"),
+            Menu::new(tr("Plugins"), self.plugins_menu()).english("Plugins"),
             Menu::new(tr("Help"), help).english("Help").role(MenuRole::Help),
         ])
     }
@@ -240,6 +241,9 @@ impl App {
             return;
         }
         let (id, n) = super::craft::split_index(&command.id);
+        if self.run_plugin_menu(ctx, id) {
+            return;
+        }
         match id {
             "file.new" => {
                 self.clear_plate();

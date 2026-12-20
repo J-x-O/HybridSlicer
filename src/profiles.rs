@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum Firmware {
@@ -869,6 +870,15 @@ pub enum Sequence {
     ByObject,
 }
 
+/// One plugin as a print uses it: whether it is on, and the values the person gave it. Values
+/// the plugin's manifest doesn't name are kept, so a newer plugin's values survive an older one.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PluginUse {
+    pub enabled: bool,
+    pub params: serde_json::Map<String, serde_json::Value>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FdmProcess {
@@ -1113,6 +1123,10 @@ pub struct FdmProcess {
     pub retract_min_travel: f32,
     pub avoid_crossing_walls: bool,
     pub bridge_flow: f32,
+    /// The plugins this print uses and their values, by plugin id. Left out of saved files
+    /// while empty, so they stay as they were without plugins.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub plugins: BTreeMap<String, PluginUse>,
 }
 
 impl FdmProcess {
@@ -1302,6 +1316,7 @@ impl Default for FdmProcess {
             retract_min_travel: 1.5,
             avoid_crossing_walls: true,
             bridge_flow: 0.9,
+            plugins: BTreeMap::new(),
         }
     }
 }
@@ -1816,6 +1831,9 @@ pub struct ResinProcess {
     pub drain_opening: f32,
     /// How far new drain holes reach into the model; 0 lets the size of the model decide.
     pub drain_depth: f32,
+    /// The plugins this print uses and their values, by plugin id.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub plugins: BTreeMap<String, PluginUse>,
 }
 
 impl ResinProcess {
@@ -2023,6 +2041,7 @@ impl Default for ResinProcess {
             drain_shape: None,
             drain_opening: 6.0,
             drain_depth: 0.0,
+            plugins: BTreeMap::new(),
         }
     }
 }

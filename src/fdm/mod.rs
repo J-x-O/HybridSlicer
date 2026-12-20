@@ -514,6 +514,12 @@ fn mix_warnings(job: &FdmJob) -> Vec<String> {
 }
 
 pub fn slice(job: &FdmJob, progress: &Progress) -> Result<FdmResult, String> {
+    slice_with(job, &[], progress)
+}
+
+/// Slices with the plugins a print has turned on: G-code plugins change the finished file.
+/// With no plugins this is exactly `slice`.
+pub fn slice_with(job: &FdmJob, plugins: &[crate::plugins::Step], progress: &Progress) -> Result<FdmResult, String> {
     let started = std::time::Instant::now();
     if job.objects.iter().all(|o| o.mesh.is_empty()) {
         return Err("There's nothing on the plate to slice.".into());
@@ -556,6 +562,11 @@ pub fn slice(job: &FdmJob, progress: &Progress) -> Result<FdmResult, String> {
     progress.set(0.86, "Writing printer instructions");
     let mut result = gcode::write(job, &plan, progress)?;
     lap(&started, "printer instructions written");
+    if plugins.iter().any(|s| s.plugin.manifest.kind == crate::plugins::manifest::Kind::Gcode) {
+        progress.set(0.97, "Running plugins");
+        result.gcode = crate::plugins::hooks::gcode::apply(std::mem::take(&mut result.gcode), plugins, &progress.plugin_hooks())?;
+        lap(&started, "plugins");
+    }
     report_spans();
     result.warnings.extend(mix_warnings);
     result.warnings.extend(plan.warnings.iter().cloned());

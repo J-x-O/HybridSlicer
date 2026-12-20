@@ -1,0 +1,4 @@
+//! Where plugins step into the work: the slicers and the window call these with the plugins a
+//! print has turned on.
+
+pub mod gcode;

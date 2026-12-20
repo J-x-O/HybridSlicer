@@ -1,0 +1,23 @@
+{
+  "abi": 1,
+  "api": 1,
+  "id": "org.example.pause-at-height",
+  "name": "Pause at height",
+  "version": "1.0.0",
+  "author": "HybridSlicer",
+  "description": "Stops the print at a height so you can swap filament or drop in a magnet.",
+  "kind": "gcode",
+  "mode": "layers",
+  "params": {
+    "height": {"type": "number", "min": 0, "max": 1000, "default": 10, "unit": "mm", "label": "Pause height", "tip": "The first layer at or above this height starts with the pause."},
+    "command": {"type": "choice", "options": ["M600", "M0", "M601"], "default": "M600", "label": "Pause command", "tip": "M600 changes filament, M0 waits for a button press, M601 pauses on Prusa printers."}
+  },
+  "contributes": {
+    "cards": [{"id": "main", "title": "PAUSE AT HEIGHT", "where": "settings", "printer": "fdm", "params": ["height", "command"]}]
+  },
+  "translations": {
+    "de": {"PAUSE AT HEIGHT": "PAUSE IN DER HÖHE", "Pause height": "Pausenhöhe", "Pause command": "Pausenbefehl"},
+    "fr": {"PAUSE AT HEIGHT": "PAUSE À UNE HAUTEUR", "Pause height": "Hauteur de la pause", "Pause command": "Commande de pause"},
+    "es": {"PAUSE AT HEIGHT": "PAUSA A UNA ALTURA", "Pause height": "Altura de la pausa", "Pause command": "Comando de pausa"}
+  }
+}

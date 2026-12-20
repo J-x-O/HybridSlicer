@@ -2857,3 +2857,36 @@ fn interlocking_beams_reach_across_the_meeting_line() {
     assert!(across(&plain, 0) < 0.3 && across(&plain, 1) < 0.3, "{} {}", across(&plain, 0), across(&plain, 1));
     assert!(across(&locked, 0) > 1.0 && across(&locked, 1) > 1.0, "{} {}", across(&locked, 0), across(&locked, 1));
 }
+
+/// A plugin that hands every block back unchanged leaves the G-code exactly as it was, and a
+/// plugin that marks every block marks the start block, each layer and the end block once.
+#[test]
+fn gcode_plugins_see_every_layer_and_keep_the_file_otherwise() {
+    use crate::plugins::testing::{manifest, module, ECHO};
+    use crate::plugins::{Plugin, Step};
+    let j = job(centered(make_box(Vec3::new(20.0, 20.0, 4.0))), FdmProcess::default());
+    let plain = slice(&j, &Progress::default()).unwrap();
+    let step = |body: &str| {
+        let p = Plugin::from_bytes(&module(&manifest("org.test.g", "gcode", ""), body), Default::default()).unwrap();
+        Step { plugin: std::sync::Arc::new(p), params: Default::default() }
+    };
+    let echoed = slice_with(&j, &[step(ECHO)], &Progress::default()).unwrap();
+    assert_eq!(echoed.gcode, plain.gcode, "an echo plugin changes nothing");
+    assert_eq!(echoed.segs.len(), plain.segs.len());
+
+    // Writes ";PLUGIN\n" in front of its input.
+    let mark = r#"(func (export "hs_run") (param $in i32) (param $len i32) (param i32 i32) (result i64)
+        (local $out i32)
+        (local.set $out (call 0 (i32.add (local.get $len) (i32.const 8))))
+        (i64.store (local.get $out) (i64.const 0x0a4e4947554c503b))
+        (memory.copy (i32.add (local.get $out) (i32.const 8)) (local.get $in) (local.get $len))
+        (i64.or (i64.shl (i64.extend_i32_u (i32.add (local.get $len) (i32.const 8))) (i64.const 32)) (i64.extend_i32_u (local.get $out))))"#;
+    let marked = slice_with(&j, &[step(mark)], &Progress::default()).unwrap();
+    let layers = plain.gcode.matches(";LAYER_CHANGE\n").count();
+    assert!(layers >= 15, "{layers} layers");
+    assert_eq!(marked.gcode.matches(";PLUGIN\n").count(), layers + 2);
+    assert_eq!(marked.gcode.replace(";PLUGIN\n", ""), plain.gcode);
+    assert!(marked.gcode.starts_with(";PLUGIN\n"));
+    // The plastic is the same: only comments were added.
+    assert_eq!(replay(&marked.gcode).0, replay(&plain.gcode).0);
+}

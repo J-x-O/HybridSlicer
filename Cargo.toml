@@ -102,6 +102,9 @@ epaint_default_fonts = "0.37"
 crc32fast = "1"
 # LUMEN print files: the Open Resin Alliance's reference encoder (MIT OR Apache-2.0).
 lumen-format = "1.0"
+# Plugins: a pure-Rust WebAssembly interpreter that runs them in a sandbox (MIT OR Apache-2.0).
+# The portable dispatcher keeps a long-running plugin from overflowing the stack.
+wasmi = { version = "2.0", default-features = false, features = ["std", "validate", "stable", "portable-dispatch"] }
 
 # Shared Craft libraries (MIT OR Apache-2.0), pinned to one commit of
 # https://github.com/storytold/craft-libs. Update every pin together, and keep the
@@ -130,9 +133,13 @@ craft-ui = { git = "https://github.com/storytold/craft-libs", rev = "c5da8ea1015
 craft-update = { git = "https://github.com/storytold/craft-libs", rev = "c5da8ea10152b741b3bd031f49c278729cc8e83c", features = ["ui"] }
 craft-font-catalog = { git = "https://github.com/storytold/craft-libs", rev = "c5da8ea10152b741b3bd031f49c278729cc8e83c" }
 craft-svg = { git = "https://github.com/storytold/craft-libs", rev = "c5da8ea10152b741b3bd031f49c278729cc8e83c" }
+# Checking a plugin's file before it is run: its exports, imports and manifest section.
+craft-wasm = { git = "https://github.com/storytold/craft-libs", rev = "c5da8ea10152b741b3bd031f49c278729cc8e83c" }
 
 [dev-dependencies]
 truck-modeling = "0.6"
+# Test plugins written in WebAssembly text.
+wat = "1"
 
 [profile.dev]
 opt-level = 2
