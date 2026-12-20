@@ -9,6 +9,7 @@
 
 pub mod commands;
 pub mod hooks;
+pub mod items;
 pub mod manifest;
 pub mod sandbox;
 
@@ -99,6 +100,18 @@ impl Plugin {
     /// The folder its `hs_settings_*` values live in, when it may keep any.
     fn settings_dir(&self) -> Option<PathBuf> {
         self.manifest.has("settings").then(|| folder().join("data").join(&self.manifest.id))
+    }
+
+    /// Hands its `hs_event` one event and returns the JSON answer.
+    pub fn event(&self, event: &Value, hooks: &sandbox::Hooks) -> Result<Value, String> {
+        let e = serde_json::to_vec(event).map_err(|e| e.to_string())?;
+        let out = sandbox::event(&self.module, &self.manifest.name, self.settings_dir(), &e, hooks)?;
+        serde_json::from_slice(&out).map_err(|e| format!("The plugin {} answered with something that isn't JSON: {e}.", self.manifest.name))
+    }
+
+    /// Whether it answers events (`hs_event`).
+    pub fn has_events(&self) -> bool {
+        self.module.exports().any(|e| e.name() == "hs_event")
     }
 
     /// Runs its `hs_run` with `input` and the checked `params` plus `_context`.
@@ -491,5 +504,49 @@ mod tests {
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("org.test.gone"));
         assert!(super::steps(&set, &uses, &[Kind::FdmLayers]).unwrap().0.is_empty());
+    }
+
+    /// `hs_event` that answers with `answer`, or hands the event back when it is empty.
+    fn event_body(answer: &str) -> String {
+        if answer.is_empty() {
+            return r#"(func (export "hs_event") (param $e i32) (param $len i32) (result i64)
+    (i64.or (i64.shl (i64.extend_i32_u (local.get $len)) (i64.const 32)) (i64.extend_i32_u (local.get $e))))"#
+                .into();
+        }
+        let escaped: String = answer.bytes().map(|b| format!("\\{b:02x}")).collect();
+        format!(
+            r#"(data (i32.const 1024) "{escaped}")
+  (func (export "hs_event") (param $e i32) (param $len i32) (result i64)
+    (i64.or (i64.shl (i64.const {len}) (i64.const 32)) (i64.const 1024)))"#,
+            len = answer.len()
+        )
+    }
+
+    #[test]
+    fn a_card_plugin_gets_its_events_and_answers_with_items_and_commands() {
+        let m = manifest(
+            "org.test.card",
+            "ui",
+            r#", "permissions": ["ui.card", "commands"], "commandAllowlist": ["toast"], "contributes": {"cards": [{"id": "c", "title": "C", "where": "object", "dynamic": true, "selection": true}]}"#,
+        );
+        // A ui plugin needs no hs_run, and the event reaches it as it was sent.
+        let echo = plugin(&m, &event_body("")).unwrap();
+        assert!(echo.has_events());
+        let event = json!({"type": "click", "card": "c", "target": "go", "values": {"h": 5}});
+        assert_eq!(echo.event(&event, &sandbox::Hooks::default()).unwrap(), event);
+
+        let answer = r#"{"items": [{"type": "number", "id": "h", "label": "Height", "value": 12.5, "min": 0, "max": 10, "unit": "mm"}, {"type": "row", "items": [{"type": "button", "id": "go", "label": "Go"}, {"type": "bool", "id": "b"}]}], "state": {"n": 1}, "commands": [{"command": "toast", "text": "Done"}]}"#;
+        let p = plugin(&m, &event_body(answer)).unwrap();
+        let a = p.event(&event, &sandbox::Hooks::default()).unwrap();
+        let shown = items::parse(&a["items"]);
+        assert_eq!(shown.len(), 2);
+        // The number is held to its range, the switch starts off.
+        let values = items::values(&shown, &Map::new());
+        assert_eq!(values["h"], json!(10.0));
+        assert_eq!(values["b"], json!(false));
+        let cmds = commands::parse(&a["commands"], &p.manifest.command_allowlist).unwrap();
+        assert!(matches!(&cmds[..], [commands::Command::Toast { text, .. }] if text == "Done"));
+        // The same answer from a plugin that may only start slicing runs nothing.
+        assert!(commands::parse(&a["commands"], &["slice.start".to_string()]).is_err());
     }
 }

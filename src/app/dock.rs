@@ -252,6 +252,8 @@ impl App {
                     } else {
                         self.fdm_results(ui);
                     }
+                    let width = ui.available_width();
+                    self.plugin_cards_at(ui, crate::plugins::manifest::Place::Results, width);
                     ui.add_space(8.0);
                 }
                 // Every card gets the same width, whatever is inside it.
@@ -265,7 +267,11 @@ impl App {
                     let rect = self.card(ui, *sec, left, i, list.len(), card_width, &mut actions);
                     card_rects.push((i, rect));
                 }
-                if card_rects.is_empty() && !(!left && self.stage == Stage::Preview) {
+                let mut plugin_cards = 0;
+                if !left && self.stage == Stage::Prepare {
+                    plugin_cards = self.plugin_cards_at(ui, crate::plugins::manifest::Place::Object, card_width);
+                }
+                if card_rects.is_empty() && plugin_cards == 0 && !(!left && self.stage == Stage::Preview) {
                     ui.add_space(20.0);
                     ui.label(RichText::new(crate::i18n::tr("Drag a section here by its title.")).color(ui_faint()));
                 }

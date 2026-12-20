@@ -391,6 +391,9 @@ pub struct App {
     pub show_plugins: bool,
     /// Plugins waiting for the person to agree to their permissions before they are installed.
     pub pending_installs: Vec<plugins::PendingInstall>,
+    /// What each plugin card that fills itself shows now.
+    pub plugin_cards: plugins::CardStates,
+    pub plugin_icons: plugins::IconCache,
     /// Help › About was asked for, or is open.
     pub show_about: bool,
     pub about: about::About,
@@ -597,6 +600,8 @@ impl App {
             plugins: crate::plugins::PluginSet::installed(),
             show_plugins: false,
             pending_installs: Vec::new(),
+            plugin_cards: Default::default(),
+            plugin_icons: Default::default(),
             show_about: false,
             about: Default::default(),
             updates: updates::Updates::default(),

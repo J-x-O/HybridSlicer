@@ -251,8 +251,12 @@ pub fn run(module: &Module, name: &str, settings: Option<PathBuf>, input: &[u8],
     call(module, name, settings, Some(input), params, budget, hooks)
 }
 
-/// One call in a fresh instance: `hs_run` with `input`, or `hs_event` (for the cards and menu
-/// items of the `ui` kind, still to come) without.
+/// Calls the plugin's `hs_event` with one event (JSON) in a fresh instance.
+pub fn event(module: &Module, name: &str, settings: Option<PathBuf>, event: &[u8], hooks: &Hooks) -> Result<Vec<u8>, String> {
+    call(module, name, settings, None, event, Budget::light(event.len()), hooks)
+}
+
+/// One call in a fresh instance: `hs_run` with `input`, or `hs_event` without.
 fn call(module: &Module, name: &str, settings: Option<PathBuf>, input: Option<&[u8]>, params: &[u8], budget: Budget, hooks: &Hooks) -> Result<Vec<u8>, String> {
     let wrap = |e: String| if e == "Cancelled" { e } else { format!("The plugin {name} failed: {e}.") };
     (|| {

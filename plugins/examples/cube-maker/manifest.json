@@ -1,0 +1,21 @@
+{
+  "abi": 1,
+  "api": 1,
+  "id": "org.hybridslicer.examples.cube-maker",
+  "name": "Cube maker",
+  "version": "1.0.0",
+  "author": "HybridSlicer",
+  "description": "Adds a cube of the size you choose: an example of a card that fills itself and of commands.",
+  "kind": "ui",
+  "contributes": {
+    "cards": [{"id": "main", "title": "CUBE MAKER", "where": "object", "dynamic": true, "selection": true}],
+    "menu": [{"id": "cube", "label": "Cube, 30 mm", "menu": "Add"}]
+  },
+  "permissions": ["ui.card", "ui.menu", "commands"],
+  "commandAllowlist": ["object.add", "toast"],
+  "translations": {
+    "de": {"Size": "Größe", "Add cube": "Würfel hinzufügen", "Cube, 30 mm": "Würfel, 30 mm", "Nothing is selected.": "Nichts ist ausgewählt.", "Selected:": "Ausgewählt:"},
+    "fr": {"Size": "Taille", "Add cube": "Ajouter un cube", "Cube, 30 mm": "Cube, 30 mm", "Nothing is selected.": "Rien n'est sélectionné.", "Selected:": "Sélection :"},
+    "es": {"Size": "Tamaño", "Add cube": "Añadir cubo", "Cube, 30 mm": "Cubo, 30 mm", "Nothing is selected.": "No hay nada seleccionado.", "Selected:": "Seleccionado:"}
+  }
+}

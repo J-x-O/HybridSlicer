@@ -5,18 +5,22 @@ A plugin is one `.wasm` file with its manifest inside. The full contract is
 
 ## Steps
 
-1. Copy `examples/pause-at-height` to a new folder. Rename the package in `Cargo.toml`, and keep
+1. Copy an example to a new folder: `examples/pause-at-height` for a plugin that changes the
+   G-code, `examples/cube-maker` for one that only adds a card, menu items or buttons. Rename the package in `Cargo.toml`, and keep
    the path to `sdk` pointing at this folder's `sdk`.
 2. Edit `manifest.json`:
    - a reverse-DNS `id` of your own (`org.yourname.thing`), a `name` people understand, and
      `version` `1.0.0`;
-   - the `kind`: today only `gcode` runs, the other kinds are planned;
+   - the `kind`: today `gcode` and `ui` run, the other kinds are planned;
    - `params` for every value the person may set, each with a `label`, a `tip`, a `default`
      and a range;
    - a card in `contributes.cards` that lists those params, so they show in the print
      settings.
 3. Write `run` in `src/lib.rs`. It gets one layer (or the start or end block) and its values,
    and returns the new text. Hand back the input unchanged when there is nothing to do.
+   For a card, menu item or button, write `event` instead: it gets the event JSON and answers
+   with `items`, `state` and `commands` ("Events" and "Commands" in `docs/plugins.md`). Every
+   command it answers with must be in `commandAllowlist`, or none of them run.
 4. Build, check and try it:
 
        cargo build --release --target wasm32-unknown-unknown
@@ -27,6 +31,11 @@ A plugin is one `.wasm` file with its manifest inside. The full contract is
    `--plugin-check` prints JSON with `"ok": true` and exits 0 when the plugin loads; otherwise
    `error` says why. Then read `/tmp/out.gcode` and check that your change is there exactly
    where it should be, and nowhere else. Report what you checked.
+
+   A card or menu item can't be tried from the command line. Install the plugin in a throwaway
+   settings folder (`HYBRIDSLICER_CONFIG=<dir>`, the file in `<dir>/plugins/`) and drive the
+   window with `docs/automation/control.py`: `ui.menu.invoke` for menu items, `ui.click` with
+   the button's label for card buttons, and `app.state` to see the models and notes.
 
 ## Rules
 

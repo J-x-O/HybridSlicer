@@ -889,7 +889,9 @@ impl App {
             tools.push((Tool::Paint, Icon::Paint, "Paint with filaments"));
         }
         tools.push((Tool::Measure, Icon::Measure, "Measure"));
-        let height = (tools.len() as f32 + 3.0) * 34.0 + 14.0;
+        let extra = self.plugin_toolbar();
+        let room = if extra.is_empty() { 0.0 } else { extra.len() as f32 * 34.0 + 5.0 };
+        let height = (tools.len() as f32 + 3.0) * 34.0 + 14.0 + room;
         let bar = Rect::from_min_size(rect.left_top() + Vec2::new(10.0, 10.0), Vec2::new(40.0, height));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(bar).layout(egui::Layout::top_down(egui::Align::Center)));
         child.painter().rect_filled(bar, 8.0, Color32::from_rgba_unmultiplied(26, 29, 36, 235));
@@ -916,6 +918,15 @@ impl App {
         }
         if icon_button(&mut child, Icon::Orient, false, accent, &self.keys.caption("Auto-orient the selection", Command::Orient)).clicked() {
             self.orient_selected();
+        }
+        if !extra.is_empty() {
+            child.add_space(2.0);
+            let (sep, _) = child.allocate_exact_size(Vec2::new(26.0, 1.0), Sense::hover());
+            child.painter().rect_filled(sep, 0.0, ui_line());
+            child.add_space(2.0);
+            for (p, b) in &extra {
+                self.plugin_tool_button(&mut child, p, b);
+            }
         }
     }
 

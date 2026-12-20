@@ -184,18 +184,24 @@ fn subheading(ui: &mut egui::Ui, text: &str) {
     ui.label(RichText::new(crate::i18n::tr(text)).small().color(ui_faint()));
 }
 
-/// The cards installed plugins add to the print settings for this kind of printer.
-fn plugin_cards(set: &crate::plugins::PluginSet, resin: bool) -> Vec<(std::sync::Arc<crate::plugins::Plugin>, crate::plugins::manifest::Card)> {
+/// The cards installed plugins add to the print settings for this kind of printer: those that
+/// only show params, and whether there are any that fill themselves.
+fn plugin_cards(set: &crate::plugins::PluginSet, resin: bool) -> (Vec<(std::sync::Arc<crate::plugins::Plugin>, crate::plugins::manifest::Card)>, bool) {
     use crate::plugins::manifest::Place;
     let mut out = Vec::new();
+    let mut dynamic = false;
     for p in &set.plugins {
         for c in &p.manifest.contributes.cards {
-            if c.place == Place::Settings && c.printer.shows(resin) && !c.dynamic {
-                out.push((std::sync::Arc::clone(p), c.clone()));
+            if c.place == Place::Settings && c.printer.shows(resin) {
+                if c.dynamic {
+                    dynamic = true;
+                } else {
+                    out.push((std::sync::Arc::clone(p), c.clone()));
+                }
             }
         }
     }
-    out
+    (out, dynamic)
 }
 
 /// The Plugins tab: each card as a group of rows, with a switch for plugins that run while
@@ -305,8 +311,8 @@ impl App {
         let mut tabs: Vec<&str> = if self.resin() { vec!["Layers", "Light", "Supports", "Hollow"] } else { vec!["Quality", "Strength", "Speed", "Support", "Other"] };
         let built_in = tabs.len();
         // Cards plugins add to the print settings get a tab of their own.
-        let cards = plugin_cards(&self.plugins, self.resin());
-        if !cards.is_empty() {
+        let (cards, dynamic_cards) = plugin_cards(&self.plugins, self.resin());
+        if !cards.is_empty() || dynamic_cards {
             tabs.push("Plugins");
         }
         self.settings_tab = self.settings_tab.min(tabs.len() - 1);
@@ -352,10 +358,22 @@ impl App {
             let (uses, base) = if self.resin() { (&mut self.resin_process.plugins, &self.resin_process_base.plugins) } else { (&mut self.fdm_process.plugins, &self.fdm_process_base.plugins) };
             plugin_tab(ui, &mut rows, &cards, uses, base);
         }
-        if rows.shown == 0 {
+        let mut drawn = 0;
+        if dynamic_cards && !searching && self.settings_tab == built_in {
+            drawn = self.plugin_cards_at(ui, crate::plugins::manifest::Place::Settings, ui.available_width());
+        }
+        if rows.shown == 0 && drawn == 0 {
             ui.add_space(8.0);
             ui.label(RichText::new(crate::i18n::tr("No settings match that search.")).color(ui_dim()));
         }
+    }
+
+    /// A card of a plugin's params outside the print settings (beside the model or the result).
+    /// The values are still the print's, as in the Plugins tab.
+    pub(super) fn plugin_param_card(&mut self, ui: &mut egui::Ui, p: &std::sync::Arc<crate::plugins::Plugin>, card: &crate::plugins::manifest::Card) {
+        let mut rows = Rows { filter: String::new(), advanced: self.advanced, shown: 0, pending: None, filaments: self.filaments.len() };
+        let (uses, base) = if self.resin() { (&mut self.resin_process.plugins, &self.resin_process_base.plugins) } else { (&mut self.fdm_process.plugins, &self.fdm_process_base.plugins) };
+        plugin_tab(ui, &mut rows, &[(std::sync::Arc::clone(p), card.clone())], uses, base);
     }
 
     pub fn fdm_choices(&mut self, ui: &mut egui::Ui) {
