@@ -13,8 +13,8 @@ values checked by the host, cards the host draws). This page is HybridSlicer's o
 | Kind | What it does | State |
 |---|---|---|
 | `gcode` | Changes the finished G-code of a filament print | **works** |
-| `fdm-layers` | Changes each layer's paths before the G-code is written | planned |
-| `resin-layers` | Changes each resin layer's exposure and lift | planned |
+| `fdm-layers` | Changes each layer's paths before the G-code is written | **works** |
+| `resin-layers` | Changes each resin layer's exposure and lift | **works** |
 | `generator` | Makes a model from its values | planned |
 | `mesh-tool` | Changes the selected model | planned |
 | `exporter` | Writes the print in a file format of its own | planned |
@@ -312,6 +312,61 @@ Use it only when a change needs to see more than one layer at a time.
 The answer is the new text, UTF-8. A plugin that hands its input back unchanged leaves the file
 exactly as it was.
 
+## Kind `fdm-layers`
+
+The host runs it after the layers are planned (and after Z contouring), before the G-code is
+written: once per layer, the layers side by side. The `input` is the layer's lines as JSON:
+
+```json
+{"index": 41, "count": 250, "z": 8.4, "height": 0.2,
+ "objects": [
+   {"islands": [{"walls": [[{"feature": "outer-wall", "closed": true, "width": 0.42, "flow": 1.0,
+                             "pts": [[100.0, 100.0], [120.0, 100.0], [120.0, 120.0]]}],
+                           [...]],
+                 "thin": [...], "fill": [...], "ironing": [...]}],
+    "support": [...]}]}
+```
+
+- `objects` holds the models on that layer, `islands` the separate parts of a model's layer.
+  `walls` is a list per depth: the outer wall first, then each wall further in.
+- A path's `feature` is one of `outer-wall`, `inner-wall`, `overhang-wall`, `gap-fill`,
+  `sparse-infill`, `solid-infill`, `top-surface`, `bottom-surface`, `bridge`, `ironing`,
+  `support`, `support-interface`. `width` is the line width in mm, `flow` multiplies the
+  plastic (1 is as planned), `pts` are the points in mm on the plate.
+- `_context` is `{"kind": "fdm-layers", "layer": {"index", "count", "z", "height", "prev_z"}}`.
+
+The answer has the same shape. Paths may be changed, added, taken away or moved between lists,
+but the number of objects and of islands must stay as it was (an island carries more than its
+lines). A list left out of the answer stays as it was. The slicer's own marks on a path
+(slower speeds over overhangs, painted seams, Z contouring) stay when the path keeps its number
+of points; otherwise they are dropped. A path with fewer than 2 points (3 when closed) is left
+out; a width outside 0.01 to 10 mm, a flow outside 0 to 10 or more than 5 million points in a
+layer stops the slice with an error. Raft, skirt and brim are not given to plugins.
+
+The preview shows the changed lines, and the print time follows them.
+
+## Kind `resin-layers`
+
+The host runs it after a resin print is sliced, once per layer, the layers side by side. The
+`input` is the layer's figures:
+
+```json
+{"index": 12, "count": 400, "z": 0.65, "area_mm2": 1820.5, "islands": 0, "bottom": false,
+ "exposure_s": 2.5, "lift_mm": 5.0, "lift_speed": 60.0, "wait_s": 0.5}
+```
+
+`islands` counts the parts that start in mid-air on that layer, `bottom` says whether it is
+one of the bottom layers. `lift_mm` and `lift_speed` (mm/min) are the first part of the lift,
+`wait_s` the rest before the light comes on. The answer is a JSON object with any of
+`exposure_s` (0 to 600 s), `lift_mm` (0 to 100), `lift_speed` (1 to 2000) and `wait_s` (0 to
+600); a value left out stays as it was. Several plugins run in turn, each seeing what the one
+before it left.
+
+The exposure goes into every file format that stores one per layer (`.ctb`, `.goo`, Anycubic,
+the PNG zip's manifest). The rest goes into `.ctb` and `.goo`, the lift into `.goo` and Anycubic
+files; other formats use the print's own values, and the slice says so under WORTH CHECKING.
+The print time follows the changes.
+
 ## Writing a plugin in Rust
 
 `plugins/sdk` is the `hybridslicer-plugin` crate. It writes the exports and the manifest
@@ -356,6 +411,12 @@ AssemblyScript, WebAssembly text), as long as it exports what ABI 1 asks for.
 
 `run` returning `Err` makes `hs_run` return -3, and the slice stops with "it stopped with error
 code -3". With `api: 2` and `progress`, write the reason to the log with `hs_log` first.
+
+For the JSON kinds (`fdm-layers`, `resin-layers`), `json_plugin!(manifest = ..., run = run)`
+gives `run` the input as a `serde_json::Value` and sends back the `Value` it returns. See
+`plugins/examples/feature-flow` (more or less plastic for one kind of line) and
+`plugins/examples/big-layer-care` (slower lifts after big resin layers); both are built into
+`tests/fixtures/plugins` by their `build.sh` and tested by the slicer.
 
 For cards, menu items and buttons, `ui_plugin!(manifest = ..., event = event)` makes a plugin
 of kind `ui`, and `event_handler!(event)` adds `hs_event` to a G-code plugin. `event` gets the

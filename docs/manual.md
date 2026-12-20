@@ -615,7 +615,7 @@ The **cut view** slices the model open so you can look at supports, walls and th
 
 # Plugins
 
-A **plugin** adds something to HybridSlicer without a new version of it: for example a pause at a height, a change to every layer's G-code, and later new model shapes or file formats. A plugin is one `.wasm` file and works on every system.
+A **plugin** adds something to HybridSlicer without a new version of it: for example a pause at a height, more or less plastic for one kind of line, a slower lift after big resin layers, and later new model shapes or file formats. A plugin is one `.wasm` file and works on every system.
 
 **Install** a plugin with **Plugins › Install plugin…**, or drop its file on the window. A plugin that wants to do more than its own work (add menu items, run commands, keep values of its own) shows what it may do first, and is installed only when you agree. Plugins can't read or change your files or use the network.
 

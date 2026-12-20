@@ -1,0 +1,21 @@
+{
+  "abi": 1,
+  "api": 1,
+  "id": "org.hybridslicer.examples.big-layer-care",
+  "name": "Care for big layers",
+  "version": "1.0.0",
+  "author": "HybridSlicer",
+  "description": "Lifts slower and rests longer after layers with a large area, which pull hard on the film. An example of a plugin that changes resin layers.",
+  "kind": "resin-layers",
+  "params": {
+    "area": {"type": "number", "min": 1, "max": 100000, "default": 2000, "unit": "mm²", "label": "From an area of", "tip": "Layers at least this large get the slower lift."},
+    "lift_speed": {"type": "number", "min": 1, "max": 1000, "default": 30, "unit": "mm/min", "label": "Lift speed", "tip": "How fast the platform lifts after a big layer."},
+    "wait": {"type": "number", "min": 0, "max": 60, "default": 2, "unit": "s", "label": "Rest before light", "tip": "The rest before a big layer is lit, so the resin can settle."}
+  },
+  "contributes": {"cards": [{"id": "main", "title": "CARE FOR BIG LAYERS", "where": "settings", "printer": "resin", "params": ["area", "lift_speed", "wait"]}]},
+  "translations": {
+    "de": {"From an area of": "Ab einer Fläche von", "Lift speed": "Hubgeschwindigkeit", "Rest before light": "Pause vor dem Belichten", "Layers at least this large get the slower lift.": "Schichten ab dieser Größe heben langsamer ab.", "How fast the platform lifts after a big layer.": "Wie schnell die Plattform nach einer großen Schicht hebt.", "The rest before a big layer is lit, so the resin can settle.": "Die Pause, bevor eine große Schicht belichtet wird, damit sich das Harz beruhigt."},
+    "fr": {"From an area of": "À partir d'une surface de", "Lift speed": "Vitesse de levée", "Rest before light": "Repos avant exposition", "Layers at least this large get the slower lift.": "Les couches au moins aussi grandes se lèvent plus lentement.", "How fast the platform lifts after a big layer.": "La vitesse de levée du plateau après une grande couche.", "The rest before a big layer is lit, so the resin can settle.": "Le repos avant d'exposer une grande couche, pour que la résine se pose."},
+    "es": {"From an area of": "A partir de un área de", "Lift speed": "Velocidad de elevación", "Rest before light": "Pausa antes de la luz", "Layers at least this large get the slower lift.": "Las capas al menos así de grandes se elevan más despacio.", "How fast the platform lifts after a big layer.": "La velocidad de elevación de la plataforma tras una capa grande.", "The rest before a big layer is lit, so the resin can settle.": "La pausa antes de iluminar una capa grande, para que la resina se asiente."}
+  }
+}

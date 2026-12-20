@@ -1,0 +1,21 @@
+{
+  "abi": 1,
+  "api": 1,
+  "id": "org.hybridslicer.examples.feature-flow",
+  "name": "Flow for one kind of line",
+  "version": "1.0.0",
+  "author": "HybridSlicer",
+  "description": "Prints one kind of line with more or less plastic, from a height up. An example of a plugin that changes each layer's lines.",
+  "kind": "fdm-layers",
+  "params": {
+    "feature": {"type": "choice", "options": ["outer-wall", "inner-wall", "overhang-wall", "gap-fill", "sparse-infill", "solid-infill", "top-surface", "bottom-surface", "bridge", "ironing", "support", "support-interface"], "default": "sparse-infill", "label": "Lines", "tip": "Which kind of line gets the new flow."},
+    "flow": {"type": "number", "min": 0.2, "max": 2.0, "default": 1.0, "label": "Flow", "tip": "How much plastic those lines get: 1 is as sliced, 0.9 is 10% less."},
+    "from": {"type": "number", "min": 0, "max": 1000, "default": 0, "unit": "mm", "label": "From height", "tip": "Layers below this height stay as they are."}
+  },
+  "contributes": {"cards": [{"id": "main", "title": "FLOW FOR ONE KIND OF LINE", "where": "settings", "printer": "fdm", "params": ["feature", "flow", "from"]}]},
+  "translations": {
+    "de": {"Lines": "Linien", "Flow": "Fluss", "From height": "Ab Höhe", "Which kind of line gets the new flow.": "Welche Art Linie den neuen Fluss bekommt.", "How much plastic those lines get: 1 is as sliced, 0.9 is 10% less.": "Wie viel Kunststoff diese Linien bekommen: 1 wie geslict, 0,9 ist 10 % weniger.", "Layers below this height stay as they are.": "Schichten unter dieser Höhe bleiben, wie sie sind."},
+    "fr": {"Lines": "Lignes", "Flow": "Débit", "From height": "À partir de", "Which kind of line gets the new flow.": "Le type de ligne qui reçoit le nouveau débit.", "How much plastic those lines get: 1 is as sliced, 0.9 is 10% less.": "La quantité de plastique de ces lignes : 1 comme tranché, 0,9 donne 10 % de moins.", "Layers below this height stay as they are.": "Les couches sous cette hauteur restent telles quelles."},
+    "es": {"Lines": "Líneas", "Flow": "Flujo", "From height": "Desde la altura", "Which kind of line gets the new flow.": "Qué tipo de línea recibe el nuevo flujo.", "How much plastic those lines get: 1 is as sliced, 0.9 is 10% less.": "Cuánto plástico reciben esas líneas: 1 es tal como se laminó, 0,9 es un 10 % menos.", "Layers below this height stay as they are.": "Las capas por debajo de esta altura quedan como están."}
+  }
+}

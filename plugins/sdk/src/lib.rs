@@ -155,6 +155,18 @@ pub mod rt {
         }
     }
 
+    pub fn run_json(input: i32, input_len: i32, params: i32, params_len: i32, run: fn(serde_json::Value, &super::Params) -> Result<serde_json::Value, String>) -> i64 {
+        let p = match super::Params::from_json(unsafe { bytes(params, params_len) }) {
+            Ok(p) => p,
+            Err(_) => return BAD_VALUES,
+        };
+        let Ok(doc) = serde_json::from_slice::<serde_json::Value>(unsafe { bytes(input, input_len) }) else { return NOT_TEXT };
+        match run(doc, &p).and_then(|a| serde_json::to_vec(&a).map_err(|e| e.to_string())) {
+            Ok(out) => answer(out),
+            Err(_) => FAILED,
+        }
+    }
+
     pub fn run_gcode(input: i32, input_len: i32, params: i32, params_len: i32, run: fn(&super::GcodeLayer, &str, &super::Params) -> Result<String, String>) -> i64 {
         let p = match super::Params::from_json(unsafe { bytes(params, params_len) }) {
             Ok(p) => p,
@@ -188,6 +200,20 @@ macro_rules! ui_plugin {
     (manifest = $path:literal, event = $event:path) => {
         $crate::plugin_exports!($path);
         $crate::event_handler!($event);
+    };
+}
+
+/// Makes a plugin whose input and answer are JSON: kinds `fdm-layers` and `resin-layers`.
+/// `run` gets the input (one layer) and the values, and returns the answer.
+#[macro_export]
+macro_rules! json_plugin {
+    (manifest = $path:literal, run = $run:path) => {
+        $crate::plugin_exports!($path);
+
+        #[no_mangle]
+        pub extern "C" fn hs_run(input: i32, input_len: i32, params: i32, params_len: i32) -> i64 {
+            $crate::rt::run_json(input, input_len, params, params_len, $run)
+        }
     };
 }
 
