@@ -2915,3 +2915,68 @@ fn the_pause_at_height_plugin_pauses_once_at_the_right_layer() {
     let without: Vec<&str> = lines.iter().enumerate().filter(|(i, _)| *i != at[0] && *i + 1 != at[0]).map(|(_, l)| *l).collect();
     assert_eq!(without.join("\n") + "\n", plain.gcode, "nothing else changes");
 }
+
+/// The plastic each kind of line gets, read from the G-code as a printer would (retractions and
+/// their refills left out).
+fn plastic_by_type(gcode: &str) -> std::collections::HashMap<String, f64> {
+    let mut out = std::collections::HashMap::new();
+    let (mut kind, mut relative, mut last) = (String::new(), false, 0.0f64);
+    for line in gcode.lines() {
+        if let Some(t) = line.strip_prefix(";TYPE:") {
+            kind = t.to_string();
+            continue;
+        }
+        let code = line.split(';').next().unwrap_or("").trim();
+        match code.split_whitespace().next() {
+            Some("M83") => relative = true,
+            Some("M82") => relative = false,
+            Some("G92") => last = 0.0,
+            Some("G1") | Some("G2") | Some("G3") => {
+                let moves = code.split_whitespace().any(|w| w.starts_with('X') || w.starts_with('Y'));
+                if let Some(e) = code.split_whitespace().find_map(|w| w.strip_prefix('E')).and_then(|v| v.parse::<f64>().ok()) {
+                    let d = if relative { e } else { e - last };
+                    last = if relative { last } else { e };
+                    if moves && d > 0.0 {
+                        *out.entry(kind.clone()).or_insert(0.0) += d;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// A layer plugin that hands every layer back unchanged leaves the file exactly as it was; the
+/// Flow for one kind of line example changes only the plastic of the lines it names, and only
+/// from its height up.
+#[test]
+fn layer_plugins_change_only_what_they_name() {
+    use crate::plugins::testing::{manifest, module, ECHO};
+    use crate::plugins::{Plugin, Step};
+    let j = job(centered(make_box(Vec3::new(20.0, 20.0, 6.0))), FdmProcess::default());
+    let plain = slice(&j, &Progress::default()).unwrap();
+    let echo = Plugin::from_bytes(&module(&manifest("org.test.l", "fdm-layers", ""), ECHO), Default::default()).unwrap();
+    let echoed = slice_with(&j, &[Step { plugin: std::sync::Arc::new(echo), params: Default::default() }], &Progress::default()).unwrap();
+    assert_eq!(echoed.gcode, plain.gcode, "an echo plugin changes nothing");
+
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/plugins/feature_flow.wasm");
+    let plugin = std::sync::Arc::new(Plugin::from_file(&file).unwrap());
+    let params = plugin.manifest.resolve(serde_json::json!({"feature": "sparse-infill", "flow": 0.5}).as_object().unwrap()).unwrap();
+    let half = slice_with(&j, &[Step { plugin: plugin.clone(), params }], &Progress::default()).unwrap();
+    let (a, b) = (plastic_by_type(&plain.gcode), plastic_by_type(&half.gcode));
+    let infill = a["Sparse infill"];
+    assert!(infill > 10.0, "the box has sparse infill ({infill} mm)");
+    assert!((b["Sparse infill"] - infill * 0.5).abs() < infill * 0.01, "half the infill plastic: {} of {infill}", b["Sparse infill"]);
+    for (k, v) in &a {
+        if k != "Sparse infill" {
+            assert!((b[k] - v).abs() < 1e-3, "{k} keeps its plastic: {} against {v}", b[k]);
+        }
+    }
+
+    // From 3 mm up only: the lower half of the box keeps its infill.
+    let params = plugin.manifest.resolve(serde_json::json!({"feature": "sparse-infill", "flow": 0.5, "from": 3.0}).as_object().unwrap()).unwrap();
+    let upper = slice_with(&j, &[Step { plugin, params }], &Progress::default()).unwrap();
+    let u = plastic_by_type(&upper.gcode)["Sparse infill"];
+    assert!(u > b["Sparse infill"] * 1.1 && u < infill * 0.95, "only the upper layers change: {u} between {} and {infill}", b["Sparse infill"]);
+}

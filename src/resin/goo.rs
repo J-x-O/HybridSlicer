@@ -269,7 +269,7 @@ pub fn build(job: &ResinJob, res: &ResinResult, thumb: Option<&Thumbnail>, progr
     // ---- layers
     for (i, data) in encoded.iter().enumerate() {
         let s = &res.stats[i];
-        let mv = if (i as u32) < p.bottom_layers { bm } else { nm };
+        let mv = s.moved(if (i as u32) < p.bottom_layers { bm } else { nm });
         f.u16(0); // no pause
         f.f32(job.printer.height);
         f.f32(s.z);
@@ -354,7 +354,7 @@ fn v5_body(mut f: Out, job: &ResinJob, res: &ResinResult, waits: bool) -> Vec<u8
     let (bm, nm) = (p.layer_move(true), p.layer_move(false));
     let second = |h: f32, v: f32| if h > 0.0 { v } else { 0.0 };
     for (i, s) in res.stats.iter().enumerate() {
-        let mv = if (i as u32) < p.bottom_layers { bm } else { nm };
+        let mv = s.moved(if (i as u32) < p.bottom_layers { bm } else { nm });
         f.u16(0); // no pause
         f.f32(0.0);
         f.f32(s.z);
@@ -652,5 +652,42 @@ mod tests {
             want.extend(std::iter::repeat_n(v, n as usize));
         }
         assert_eq!(got, want);
+    }
+
+    /// The Care for big layers example plugin slows the lift and lengthens the rest of every
+    /// big layer above the bottom ones, and the .goo records carry it; the bottom layers and a
+    /// plugin that hands every layer back leave the file as it was.
+    #[test]
+    fn resin_layer_plugins_reach_the_goo_layer_records() {
+        use crate::plugins::{Plugin, Step};
+        let (mut job, res) = crate::resin::export::tests::two_stage_job();
+        job.printer.goo = crate::profiles::GooKind::V5;
+        let plain = build(&job, &res, None, &Progress::default()).unwrap();
+
+        let echo = Plugin::from_bytes(&crate::plugins::testing::module(&crate::plugins::testing::manifest("org.test.r", "resin-layers", ""), crate::plugins::testing::ECHO), Default::default()).unwrap();
+        let mut echoed = res.clone();
+        crate::resin::apply_plugins(&mut echoed, &job, &[Step { plugin: std::sync::Arc::new(echo), params: Default::default() }], &Default::default()).unwrap();
+        assert_eq!(build(&job, &echoed, None, &Progress::default()).unwrap(), plain, "an echo plugin changes nothing");
+
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/plugins/big_layer_care.wasm");
+        let plugin = std::sync::Arc::new(Plugin::from_file(&file).unwrap());
+        let params = plugin.manifest.resolve(serde_json::json!({"area": 1.0, "lift_speed": 20.0, "wait": 4.0}).as_object().unwrap()).unwrap();
+        let mut cared = res.clone();
+        crate::resin::apply_plugins(&mut cared, &job, &[Step { plugin, params }], &Default::default()).unwrap();
+        assert!(cared.total_time > res.total_time, "longer rests make a longer print");
+        let b = build(&job, &cared, None, &Progress::default()).unwrap();
+        let mut changed = 0;
+        for i in 0..res.layers.len() {
+            let def = le32(&b, V5_TABLE as usize + i * 8) as usize;
+            let bottom = (i as u32) < job.process.bottom_layers;
+            let mv = job.process.layer_move(bottom);
+            let big = !bottom && res.stats[i].area_mm2 >= 1.0;
+            let (speed, rest) = if big { (20.0, 4.0f32.max(mv.rest_before_cure)) } else { (mv.lift_speed, mv.rest_before_cure) };
+            assert!((lef(&b, def + 34) - speed).abs() < 1e-6, "layer {i}: lift speed {}", lef(&b, def + 34));
+            assert!((lef(&b, def + 14) - rest).abs() < 1e-6, "layer {i}: rest {}", lef(&b, def + 14));
+            assert!((lef(&b, def + 10) - res.stats[i].exposure).abs() < 1e-6, "the exposure stays");
+            changed += big as usize;
+        }
+        assert!(changed > 5, "most layers are big enough: {changed}");
     }
 }

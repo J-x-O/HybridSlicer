@@ -936,7 +936,7 @@ impl App {
             layer_actions: self.plate().layer_actions.clone(),
             thumbnails: Vec::new(),
         };
-        let (steps, plugin_notes) = match crate::plugins::steps(&self.plugins, &self.fdm_process.plugins, &[crate::plugins::manifest::Kind::Gcode]) {
+        let (steps, plugin_notes) = match crate::plugins::steps(&self.plugins, &self.fdm_process.plugins, &[crate::plugins::manifest::Kind::Gcode, crate::plugins::manifest::Kind::FdmLayers]) {
             Ok(s) => s,
             Err(e) => {
                 self.toasts.push(Toast { text: e, kind: ToastKind::Bad, until: f64::MAX });
@@ -1008,6 +1008,13 @@ impl App {
         let raster = self.raster.clone();
         let name = objects.first().map(|o| o.name.clone()).unwrap_or_else(|| "print".into());
         let fingerprint = self.current_fingerprint();
+        let (steps, plugin_notes) = match crate::plugins::steps(&self.plugins, &self.resin_process.plugins, &[crate::plugins::manifest::Kind::ResinLayers]) {
+            Ok(s) => s,
+            Err(e) => {
+                self.toasts.push(Toast { text: e, kind: ToastKind::Bad, until: f64::MAX });
+                return;
+            }
+        };
         self.spawn_job("Slicing", move |progress| {
             progress.set(0.01, "Gathering the print");
             let mut solid = Mesh::default();
@@ -1037,6 +1044,12 @@ impl App {
                 Ok(Err(e)) if e == "Cancelled" => return Err(e),
                 Ok(Err(_)) | Err(_) => resin::slice(&job, None, progress)?,
             };
+            let mut res = res;
+            if !steps.is_empty() {
+                progress.set(0.98, "Running plugins");
+                resin::apply_plugins(&mut res, &job, &steps, &progress.plugin_hooks())?;
+            }
+            res.warnings.extend(plugin_notes);
             Ok(JobOutcome::Resin(Arc::new(res), Arc::new(job), fingerprint))
         });
     }

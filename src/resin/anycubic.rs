@@ -286,7 +286,6 @@ pub fn write(path: &Path, job: &ResinJob, res: &ResinResult, thumb: Option<&Thum
         let mv = if bottom { bm } else { nm };
         if version >= 516 { mv.lift_total() } else { mv.lift }
     };
-    let lift_s = |bottom: bool| per_s(if bottom { bm.lift_speed } else { nm.lift_speed });
 
     // ---- where everything goes
     let pre_len = PREVIEW[0] * PREVIEW[1] * 2 + 28;
@@ -405,8 +404,10 @@ pub fn write(path: &Path, job: &ResinJob, res: &ResinResult, thumb: Option<&Thum
         let bottom = (i as u32) < p.bottom_layers;
         f.u32(at);
         f.u32(data.len() as u32);
-        f.f32(lift_h(bottom));
-        f.f32(lift_s(bottom));
+        // A plugin may have changed this layer's lift.
+        let mv = res.stats[i].moved(if bottom { bm } else { nm });
+        f.f32(if version >= 516 { mv.lift_total() } else { mv.lift });
+        f.f32(per_s(mv.lift_speed));
         f.f32(res.stats[i].exposure);
         f.f32(p.layer_height);
         f.u32(res.layers[i].lit.round() as u32);

@@ -553,7 +553,7 @@ fn write_ctb(path: &Path, job: &ResinJob, res: &ResinResult, thumb: Option<&Thum
         let s = &res.stats[i];
         f.f32(s.z);
         f.f32(s.exposure);
-        f.f32(p.layer_move((i as u32) < p.bottom_layers).rest_before_cure);
+        f.f32(s.moved(p.layer_move((i as u32) < p.bottom_layers)).rest_before_cure);
         f.u32(at);
         f.u32(data.len() as u32);
         for _ in 0..4 {

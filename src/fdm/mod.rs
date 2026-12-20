@@ -556,6 +556,11 @@ pub fn slice_with(job: &FdmJob, plugins: &[crate::plugins::Step], progress: &Pro
     } else {
         0
     };
+    if plugins.iter().any(|s| s.plugin.manifest.kind == crate::plugins::manifest::Kind::FdmLayers) {
+        progress.set(0.85, "Running plugins");
+        crate::plugins::hooks::layers::apply_fdm(&mut plan, plugins, &progress.plugin_hooks())?;
+        lap(&started, "layer plugins");
+    }
     if progress.cancelled() {
         return Err("Cancelled".into());
     }

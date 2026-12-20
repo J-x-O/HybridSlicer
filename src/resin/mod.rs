@@ -82,6 +82,65 @@ pub struct LayerStat {
     pub area_mm2: f32,
     pub exposure: f32,
     pub islands: Vec<IslandInfo>,
+    /// Set by a plugin for this layer only: the first lift's height (mm) and speed (mm/min),
+    /// and the rest before the light comes on (s). `None` keeps the print's own value.
+    pub lift_mm: Option<f32>,
+    pub lift_speed: Option<f32>,
+    pub wait_s: Option<f32>,
+}
+
+impl LayerStat {
+    /// The moves around this layer: the print's, with what a plugin changed for it. A higher
+    /// lift lowers the platform back by as much more.
+    pub fn moved(&self, mut mv: crate::profiles::LayerMove) -> crate::profiles::LayerMove {
+        if let Some(l) = self.lift_mm {
+            mv.retract = (mv.retract + l - mv.lift).max(0.0);
+            mv.lift = l;
+        }
+        if let Some(s) = self.lift_speed {
+            mv.lift_speed = s;
+        }
+        if let Some(w) = self.wait_s {
+            mv.rest_before_cure = w;
+        }
+        mv
+    }
+
+    fn changed_by_plugin(&self) -> bool {
+        self.lift_mm.is_some() || self.lift_speed.is_some() || self.wait_s.is_some()
+    }
+}
+
+/// Runs the print's `resin-layers` plugins over a sliced result: they may change each layer's
+/// exposure, lift and rest. The print time follows.
+pub fn apply_plugins(res: &mut ResinResult, job: &ResinJob, steps: &[crate::plugins::Step], hooks: &crate::plugins::sandbox::Hooks) -> Result<(), String> {
+    use crate::plugins::hooks::layers::{apply_resin, ResinLayer};
+    let p = &job.process;
+    let layers: Vec<ResinLayer> = res
+        .stats
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let bottom = (i as u32) < p.bottom_layers;
+            let mv = s.moved(p.layer_move(bottom));
+            ResinLayer { index: i, z: s.z, area_mm2: s.area_mm2, islands: s.islands.len(), bottom, exposure: s.exposure, lift_mm: mv.lift, lift_speed: mv.lift_speed, wait_s: mv.rest_before_cure }
+        })
+        .collect();
+    let changes = apply_resin(&layers, steps, hooks)?;
+    if changes.iter().all(|c| *c == Default::default()) {
+        return Ok(());
+    }
+    for (s, c) in res.stats.iter_mut().zip(changes) {
+        s.exposure = c.exposure.unwrap_or(s.exposure);
+        s.lift_mm = c.lift_mm.or(s.lift_mm);
+        s.lift_speed = c.lift_speed.or(s.lift_speed);
+        s.wait_s = c.wait_s.or(s.wait_s);
+    }
+    res.total_time = res.stats.iter().enumerate().map(|(i, s)| s.exposure + s.moved(p.layer_move((i as u32) < p.bottom_layers)).seconds()).sum();
+    if res.stats.iter().any(LayerStat::changed_by_plugin) {
+        res.warnings.push("Plugins changed the lift or rest of some layers. Only .ctb (rests), .goo and Anycubic files keep those; other files use the print's own values.".into());
+    }
+    Ok(())
 }
 
 #[derive(Default, Clone)]
@@ -519,6 +578,7 @@ pub fn slice(job: &ResinJob, gpu: Option<&gpu::GpuRaster>, progress: &Progress) 
             area_mm2: area,
             exposure,
             islands: isl,
+            ..Default::default()
         });
     }
     entries.sort_by(|a, b| b.area_mm2.total_cmp(&a.area_mm2).then(a.layer.cmp(&b.layer)));
