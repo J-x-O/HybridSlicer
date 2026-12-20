@@ -1,0 +1,23 @@
+[package]
+# Rename this to your plugin's name; the .wasm file is named after it (dashes become underscores).
+name = "my-plugin"
+version = "1.0.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# If you move the folder, keep this path pointing at HybridSlicer's plugins/sdk.
+hybridslicer-plugin = { path = "../sdk" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = "debuginfo"
+
+# Not part of HybridSlicer's own build.
+[workspace]

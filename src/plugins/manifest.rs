@@ -14,7 +14,7 @@ pub const API: u32 = 2;
 pub const MAX_MANIFEST: usize = 64 * 1024;
 
 /// What a plugin does, which decides when it runs and what it is given.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Kind {
     /// Changes the finished G-code of a filament print.
@@ -63,7 +63,7 @@ pub enum GcodeMode {
     Whole,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ParamType {
     Number,
@@ -185,7 +185,7 @@ pub enum Place {
 }
 
 /// Which kind of printer a card shows for.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Printer {
     Fdm,
@@ -306,6 +306,10 @@ pub struct Manifest {
     /// Its own text in other languages, keyed by language and then by the English text.
     #[serde(default)]
     pub translations: BTreeMap<String, BTreeMap<String, String>>,
+    /// Where editors find `docs/plugin-manifest.schema.json`; the host doesn't use it.
+    #[serde(default, rename = "$schema")]
+    #[allow(dead_code)]
+    pub schema: String,
 }
 
 fn one() -> u32 {
@@ -522,6 +526,41 @@ fn version_fits(req: &str, version: &str) -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The JSON schema agents and editors check manifests with must offer what this host offers.
+    #[test]
+    fn the_manifest_schema_lists_what_the_host_accepts() {
+        let schema: Value = serde_json::from_str(include_str!("../../docs/plugin-manifest.schema.json")).unwrap();
+        let list = |v: &Value| -> Vec<String> { v.as_array().unwrap().iter().map(|s| s.as_str().unwrap().to_owned()).collect() };
+        let props = &schema["properties"];
+        let kinds = [Kind::Gcode, Kind::FdmLayers, Kind::ResinLayers, Kind::Generator, Kind::MeshTool, Kind::Exporter, Kind::Ui];
+        let names: Vec<String> = kinds.iter().map(|k| serde_json::to_value(k).unwrap().as_str().unwrap().to_owned()).collect();
+        assert_eq!(list(&props["kind"]["enum"]), names);
+        assert_eq!(list(&props["permissions"]["items"]["enum"]), PERMISSIONS);
+        assert_eq!(list(&props["commandAllowlist"]["items"]["enum"]), super::super::commands::ALLOWED);
+        assert_eq!(list(&schema["$defs"]["toolbarButton"]["properties"]["icon"]["anyOf"][0]["enum"]), ICONS);
+        // Every field the schema names is one the host reads, and the other way round for the
+        // example manifests: each of them parses and uses only fields the schema knows.
+        let fields: Vec<&String> = props.as_object().unwrap().keys().collect();
+        let manifest = serde_json::json!({"$schema": "x", "id": "a.b", "name": "A", "version": "1", "kind": "ui"});
+        assert!(Manifest::parse(manifest.to_string().as_bytes()).is_ok());
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("plugins");
+        let mut seen = 0;
+        for sub in ["examples", "template"] {
+            let Ok(entries) = std::fs::read_dir(dir.join(sub)) else { continue };
+            for e in entries.flatten() {
+                let f = if sub == "template" { dir.join(sub).join("manifest.json") } else { e.path().join("manifest.json") };
+                let Ok(text) = std::fs::read(&f) else { continue };
+                Manifest::parse(&text).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
+                let v: Value = serde_json::from_slice(&text).unwrap();
+                for k in v.as_object().unwrap().keys() {
+                    assert!(fields.contains(&k), "{}: the schema doesn't know {k}", f.display());
+                }
+                seen += 1;
+            }
+        }
+        assert!(seen >= 5, "found {seen} example manifests");
+    }
     use serde_json::json;
 
     fn manifest(extra: Value) -> Result<Manifest, String> {

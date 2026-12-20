@@ -463,6 +463,8 @@ fn calibration_parts(name: &str, filament: &Filament, printer: &FdmPrinter) -> R
 }
 
 pub fn slice_filament(state: &mut State, args: &Value) -> Result<Output, String> {
+    use crate::plugins::manifest::Kind;
+    let steps = plugin_steps(args, &[Kind::Gcode, Kind::FdmLayers, Kind::Exporter], "filament")?;
     let cat = Catalogue::load();
     let printer = with_settings(&pick(&cat.fdm_printers, text(args, "printer"), |p| &p.name, "filament printer")?, args.get("printer_settings"), "printer_settings")?;
     let mut process = with_settings(&pick(&cat.fdm_processes, text(args, "profile"), |p| &p.name, "print profile")?, args.get("profile_settings"), "profile_settings")?;
@@ -540,15 +542,19 @@ pub fn slice_filament(state: &mut State, args: &Value) -> Result<Output, String>
         layer_actions: Vec::new(),
         thumbnails: Vec::new(),
     };
-    let res = fdm::slice(&job, &Progress::default())?;
+    let res = fdm::slice_with(&job, &steps, &Progress::default())?;
     let path = match text(args, "output_path") {
         Some(p) => PathBuf::from(p),
-        None => tool_dir().join(format!("{}.gcode", objects.first().map(|o| o.name.clone()).unwrap_or_else(|| "print".into()))),
+        None => tool_dir().join(format!("{}.{}", objects.first().map(|o| o.name.clone()).unwrap_or_else(|| "print".into()), plugin_ending(&steps).unwrap_or_else(|| "gcode".into()))),
     };
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(|e| format!("can't make {}: {e}", dir.display()))?;
     }
-    crate::save::write(&path, &crate::fdm::file_bytes(&res.gcode, &path)).map_err(|e| format!("{}: {e}", path.display()))?;
+    let bytes = match exporter_for(&steps, &path, false) {
+        Some(p) => crate::plugins::hooks::export::fdm(p, &res.gcode, &path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), &Default::default())?,
+        None => crate::fdm::file_bytes(&res.gcode, &path),
+    };
+    crate::save::write(&path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut by_feature = Map::new();
     for f in Feature::ALL {
         let t = res.time_by_feature[f as usize];
@@ -561,6 +567,8 @@ pub fn slice_filament(state: &mut State, args: &Value) -> Result<Output, String>
     let value = json!({
         "gcode_path": path.display().to_string(),
         "gcode_bytes": res.gcode.len(),
+        "file_bytes": bytes.len(),
+        "plugins": steps.iter().map(|s| json!({"id": s.plugin.id(), "name": s.plugin.manifest.name, "params": s.params})).collect::<Vec<_>>(),
         "printer": printer.name,
         "profile": process.name,
         "layers": res.layers.len(),
@@ -593,6 +601,72 @@ pub fn slice_filament(state: &mut State, args: &Value) -> Result<Output, String>
     Output::data(value)
 }
 
+// ------------------------------------------------------------------ plugins
+
+/// The plugins installed in the settings folder, with what each one takes.
+pub fn plugins_list(_: &Value) -> Result<Output, String> {
+    let set = crate::plugins::PluginSet::installed();
+    let list: Vec<Value> = set.plugins.iter().map(|p| plugin_entry(p)).collect();
+    let failed: Vec<Value> = set.failed.iter().map(|(f, why)| json!({"file": f.display().to_string(), "error": why})).collect();
+    Output::data(json!({"folder": crate::plugins::folder().display().to_string(), "turned_off": crate::plugins::turned_off(), "plugins": list, "failed": failed}))
+}
+
+fn plugin_entry(p: &crate::plugins::Plugin) -> Value {
+    let m = &p.manifest;
+    let kind = serde_json::to_value(m.kind).unwrap_or_default();
+    let params: Vec<Value> = m.params.0.iter().map(|(n, prm)| json!({"name": n, "type": serde_json::to_value(prm.kind).unwrap_or_default(), "default": prm.default_value(), "min": prm.min, "max": prm.max, "unit": prm.unit, "options": prm.options, "label": prm.shown_name(n).to_owned(), "tip": prm.tip})).collect();
+    let mut v = json!({"id": m.id, "name": m.name, "version": m.version, "kind": kind, "description": m.description, "params": params, "file": p.file.display().to_string(), "sha256": p.hash});
+    if m.kind == crate::plugins::manifest::Kind::Exporter {
+        v["extensions"] = json!(m.extensions);
+        v["printer"] = serde_json::to_value(m.printer).unwrap_or_default();
+    }
+    v
+}
+
+/// Checks a plugin file without installing it, as `--plugin-check` does.
+pub fn plugin_check(args: &Value) -> Result<Output, String> {
+    let path = text(args, "path").ok_or("give the plugin's path")?;
+    Output::data(crate::plugins::check_report(Path::new(path)).1)
+}
+
+/// The plugins a slice was asked to use: each by `path` (a .wasm file, used without installing
+/// it) or by the `id` of an installed one, with its values. Only the kinds in `kinds` fit.
+fn plugin_steps(args: &Value, kinds: &[crate::plugins::manifest::Kind], printer: &str) -> Result<Vec<crate::plugins::Step>, String> {
+    let Some(list) = args.get("plugins") else { return Ok(Vec::new()) };
+    let list = list.as_array().ok_or("plugins must be a list of {path or id, params}")?;
+    let mut installed: Option<crate::plugins::PluginSet> = None;
+    let mut steps = Vec::new();
+    for item in list {
+        let plugin = if let Some(path) = text(item, "path") {
+            Arc::new(crate::plugins::Plugin::from_file(Path::new(path)).map_err(|e| format!("{path}: {e}"))?)
+        } else if let Some(id) = text(item, "id") {
+            let set = installed.get_or_insert_with(crate::plugins::PluginSet::installed);
+            set.get(id).cloned().ok_or_else(|| format!("no plugin {id:?} is installed; plugins_list shows what is"))?
+        } else {
+            return Err("each plugin needs a path or an id".into());
+        };
+        if !kinds.contains(&plugin.manifest.kind) || (plugin.manifest.kind == crate::plugins::manifest::Kind::Exporter && !plugin.manifest.printer.shows(printer == "resin")) {
+            return Err(format!("{} is a {} plugin and can't be used when slicing for a {printer} printer", plugin.manifest.name, plugin.manifest.kind.label().to_lowercase()));
+        }
+        let given = item.get("params").and_then(Value::as_object).cloned().unwrap_or_default();
+        let params = plugin.manifest.resolve(&given)?;
+        steps.push(crate::plugins::Step { plugin, params });
+    }
+    Ok(steps)
+}
+
+/// The file format plugin among `steps` for `path`'s ending.
+fn exporter_for<'a>(steps: &'a [crate::plugins::Step], path: &Path, resin: bool) -> Option<&'a Arc<crate::plugins::Plugin>> {
+    let plugins: Vec<Arc<crate::plugins::Plugin>> = steps.iter().map(|s| s.plugin.clone()).collect();
+    let id = crate::plugins::hooks::export::for_path(&plugins, path, resin)?.id().to_owned();
+    steps.iter().map(|s| &s.plugin).find(|p| p.id() == id)
+}
+
+/// The ending a file format plugin writes, when one was given.
+fn plugin_ending(steps: &[crate::plugins::Step]) -> Option<String> {
+    steps.iter().find(|s| s.plugin.manifest.kind == crate::plugins::manifest::Kind::Exporter).and_then(|s| s.plugin.manifest.extensions.first().cloned())
+}
+
 fn resin_format(path: &Path) -> export::ResinFormat {
     match path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase().as_str() {
         "ctb" => export::ResinFormat::Ctb,
@@ -604,6 +678,8 @@ fn resin_format(path: &Path) -> export::ResinFormat {
 }
 
 pub fn slice_resin(state: &mut State, args: &Value) -> Result<Output, String> {
+    use crate::plugins::manifest::Kind;
+    let steps = plugin_steps(args, &[Kind::ResinLayers, Kind::Exporter], "resin")?;
     let cat = Catalogue::load();
     let printer = with_settings(&pick(&cat.resin_printers, text(args, "printer"), |p| &p.name, "resin printer")?, args.get("printer_settings"), "printer_settings")?;
     let material = with_settings(&pick(&cat.resins, text(args, "material"), |m| &m.name, "resin")?, args.get("material_settings"), "material_settings")?;
@@ -680,20 +756,28 @@ pub fn slice_resin(state: &mut State, args: &Value) -> Result<Output, String> {
     off_bed_notes(&objects, bed, printer.height, &mut notes);
     let name = objects.first().map(|o| o.name.clone()).unwrap_or_else(|| "print".into());
     let job = ResinJob { solid: Arc::new(solid), negative: Arc::new(negative), printer: printer.clone(), material: material.clone(), process: process.clone(), name: name.clone() };
-    let res = resin::slice(&job, None, &progress)?;
+    let mut res = resin::slice(&job, None, &progress)?;
+    if !steps.is_empty() {
+        resin::apply_plugins(&mut res, &job, &steps, &progress.plugin_hooks())?;
+    }
     let path = match text(args, "output_path") {
         Some(p) => PathBuf::from(p),
-        None => tool_dir().join(format!("{name}.sl1")),
+        None => tool_dir().join(format!("{name}.{}", plugin_ending(&steps).unwrap_or_else(|| "sl1".into()))),
     };
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(|e| format!("can't make {}: {e}", dir.display()))?;
     }
-    let format = resin_format(&path);
-    let mut export_job = job.clone();
-    if format == export::ResinFormat::Anycubic {
-        export_job.printer.format = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+    if let Some(p) = exporter_for(&steps, &path, true) {
+        let bytes = crate::plugins::hooks::export::resin(p, &job, &res, None, &progress)?;
+        crate::save::write(&path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    } else {
+        let format = resin_format(&path);
+        let mut export_job = job.clone();
+        if format == export::ResinFormat::Anycubic {
+            export_job.printer.format = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+        }
+        export::export(&path, format, &export_job, &res, None, &progress)?;
     }
-    export::export(&path, format, &export_job, &res, None, &progress)?;
     let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
     let mut warnings = res.warnings.clone();
     warnings.extend(notes);

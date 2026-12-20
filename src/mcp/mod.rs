@@ -16,6 +16,7 @@ const MANUAL_URI: &str = "hybridslicer://manual";
 
 /// Everything the server offers, with the shape of each tool's input.
 fn tool_list() -> Value {
+    let plugins = json!({"type": "array", "description": "Plugins to run in this slice, in order, without installing them: each {\"path\": \"file.wasm\"} or {\"id\": \"an installed plugin\"}, with optional \"params\" (its values; missing ones take the plugin's defaults). G-code and layer plugins change the print; a file format plugin writes the file when output_path ends in one of its endings.", "items": {"type": "object", "properties": {"path": {"type": "string"}, "id": {"type": "string"}, "params": {"type": "object"}}}});
     let models = json!({
         "type": "array",
         "description": "Model files (STL, OBJ, 3MF, PLY, glTF/GLB, FBX, STEP). Each is a path, or an object {path, scale, rotate_z (degrees), x, y (mm, centre on the bed), filament (1-based tool), copies}. Models without x and y are arranged automatically.",
@@ -73,7 +74,8 @@ fn tool_list() -> Value {
                 "printer_settings": {"type": "object", "description": "Printer settings to change (group filament_printer)."},
                 "filament_settings": {"type": "object", "description": "Settings to change on every filament (group filament), e.g. {\"nozzle\": 215}."},
                 "fit_to_bed": {"type": "boolean", "description": "Shrink models that are bigger than the bed."},
-                "output_path": {"type": "string", "description": "Where to write the G-code. Default: a temporary folder."}
+                "output_path": {"type": "string", "description": "Where to write the G-code. Default: a temporary folder. With a file format plugin, give its file ending."},
+                "plugins": plugins.clone()
             }}
         },
         {
@@ -92,8 +94,21 @@ fn tool_list() -> Value {
                 "printer_settings": {"type": "object", "description": "Settings to change (group resin_printer)."},
                 "material_settings": {"type": "object", "description": "Settings to change (group resin_material), e.g. {\"exposure\": 2.5}."},
                 "fit_to_bed": {"type": "boolean"},
-                "output_path": {"type": "string", "description": "Where to write the file. Default: a .sl1 in a temporary folder."}
+                "output_path": {"type": "string", "description": "Where to write the file. Default: a .sl1 in a temporary folder. With a file format plugin, give its file ending."},
+                "plugins": plugins
             }, "required": ["models"]}
+        },
+        {
+            "name": "plugins_list",
+            "description": "The plugins installed in HybridSlicer's settings folder: id, name, version, kind, the values each takes (with defaults and ranges) and the file endings of file format plugins, plus the files that failed to load and why.",
+            "inputSchema": {"type": "object", "properties": {}},
+            "annotations": {"readOnlyHint": true}
+        },
+        {
+            "name": "plugin_check",
+            "description": "Check a plugin file (.wasm) without installing it: the module, its manifest, imports, permissions and commands. Returns {ok, ...} with the manifest's details, or the reason it can't be used. Plugins are written as described in docs/plugins.md and plugins/AGENTS.md.",
+            "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "The .wasm file."}}, "required": ["path"]},
+            "annotations": {"readOnlyHint": true}
         },
         {
             "name": "render_layer",
@@ -130,7 +145,7 @@ struct Slicer {
 
 impl craft_mcp_server::Tools for Slicer {
     fn instructions(&self) -> String {
-        "Slices 3D models for filament (FDM) and resin (MSLA) printers. Start with list_catalog to see printers, materials and profiles, inspect_model to check a file, then slice_filament or slice_resin. describe_settings lists every setting that can be changed. render_layer shows a layer of a finished slice. The manual is the resource hybridslicer://manual.".into()
+        "Slices 3D models for filament (FDM) and resin (MSLA) printers. Start with list_catalog to see printers, materials and profiles, inspect_model to check a file, then slice_filament or slice_resin. describe_settings lists every setting that can be changed. render_layer shows a layer of a finished slice. Plugins (WebAssembly modules, see docs/plugins.md) are checked with plugin_check, listed with plugins_list, and run in a slice through its plugins argument. The manual is the resource hybridslicer://manual.".into()
     }
 
     fn list(&mut self) -> Vec<Value> {
@@ -150,6 +165,8 @@ impl craft_mcp_server::Tools for Slicer {
             "slice_filament" => tools::slice_filament(state, args),
             "slice_resin" => tools::slice_resin(state, args),
             "render_layer" => tools::render_layer(state, args),
+            "plugins_list" => tools::plugins_list(args),
+            "plugin_check" => tools::plugin_check(args),
             other => Err(format!("unknown tool \"{other}\"")),
         }));
         tool_result(run.unwrap_or_else(|_| Err("the slicer stopped on this input; check the model file and the settings".into())))
@@ -206,7 +223,7 @@ mod tests {
         assert_eq!(r["result"]["protocolVersion"], craft_mcp_server::PROTOCOL_VERSION, "an unknown version gets our newest");
         let r = ask(&mut s, "tools/list", json!({}));
         let names: Vec<&str> = r["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        for want in ["list_catalog", "describe_settings", "inspect_model", "slice_filament", "slice_resin", "render_layer"] {
+        for want in ["list_catalog", "describe_settings", "inspect_model", "slice_filament", "slice_resin", "render_layer", "plugins_list", "plugin_check"] {
             assert!(names.contains(&want), "{want} missing from {names:?}");
         }
         for t in r["result"]["tools"].as_array().unwrap() {

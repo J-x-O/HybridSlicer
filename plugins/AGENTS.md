@@ -5,14 +5,17 @@ A plugin is one `.wasm` file with its manifest inside. The full contract is
 
 ## Steps
 
-1. Copy an example to a new folder: `examples/pause-at-height` for a plugin that changes the
+1. Copy `template` to a new folder: a G-code plugin with two values and a card, the shortest
+   working plugin. For another kind, start from the example that does something like it instead:
+   `examples/pause-at-height` for a plugin that changes the
    G-code, `examples/feature-flow` for one that changes each layer's lines,
    `examples/big-layer-care` for one that changes resin layers, `examples/stair-steps` for one
    that makes a model, `examples/subdivide` for one that changes a model,
    `examples/numbered-gcode` or `examples/png-stack` for a file format,
    `examples/cube-maker` for one that only adds a card, menu items or buttons. Rename the package in `Cargo.toml`, and keep
    the path to `sdk` pointing at this folder's `sdk`.
-2. Edit `manifest.json`:
+2. Edit `manifest.json` (its `$schema` line lets an editor check it against
+   `docs/plugin-manifest.schema.json`; fix the path if you moved the folder):
    - a reverse-DNS `id` of your own (`org.yourname.thing`), a `name` people understand, and
      `version` `1.0.0`;
    - the `kind`: `gcode`, `fdm-layers`, `resin-layers`, `generator`, `mesh-tool`, `exporter`
@@ -36,6 +39,12 @@ A plugin is one `.wasm` file with its manifest inside. The full contract is
    `--plugin-check` prints JSON with `"ok": true` and exits 0 when the plugin loads; otherwise
    `error` says why. Then read `/tmp/out.gcode` and check that your change is there exactly
    where it should be, and nowhere else. Report what you checked.
+
+   **From an MCP connection** (`hybridslicer --mcp`) the same loop is three tool calls:
+   `plugin_check {"path": ...}`, then `slice_filament` (or `slice_resin`) with
+   `"plugins": [{"path": ..., "params": {...}}]` and an `output_path`, then read that file.
+   For a file format, give `output_path` the plugin's ending. "Trying a plugin from an AI
+   agent" in `docs/plugins.md` has the details.
 
    A card or menu item can't be tried from the command line. Install the plugin in a throwaway
    settings folder (`HYBRIDSLICER_CONFIG=<dir>`, the file in `<dir>/plugins/`) and drive the

@@ -1,0 +1,434 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hybridslicer.de/plugin-manifest.schema.json",
+  "title": "HybridSlicer plugin manifest",
+  "description": "The JSON every HybridSlicer plugin carries in its hs_manifest custom section. The full contract is docs/plugins.md; `hybridslicer --plugin-check file.wasm` runs the same checks as the host, and a few (a card naming a param the manifest lists, a default inside its range) only it can make.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "name",
+    "version",
+    "kind"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Ignored by the host; lets editors find this schema."
+    },
+    "abi": {
+      "const": 1,
+      "default": 1,
+      "description": "The plugin ABI. This HybridSlicer speaks ABI 1."
+    },
+    "api": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2,
+      "default": 1,
+      "description": "1: no imports. 2: may import the env.hs_* functions its permissions allow."
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,64}$",
+      "description": "Unique id, ideally reverse-DNS: org.example.pause-at-height."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "The name the person sees."
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32,
+      "description": "Raise it on every change."
+    },
+    "author": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string",
+      "description": "One or two plain sentences for the person who prints."
+    },
+    "hybridslicer": {
+      "type": "string",
+      "description": "The HybridSlicer versions it works with, like \">=0.33.0\" or \">=0.33.0, <0.40\"."
+    },
+    "kind": {
+      "enum": [
+        "gcode",
+        "fdm-layers",
+        "resin-layers",
+        "generator",
+        "mesh-tool",
+        "exporter",
+        "ui"
+      ]
+    },
+    "mode": {
+      "enum": [
+        "layers",
+        "whole"
+      ],
+      "default": "layers",
+      "description": "Only for kind gcode: one call per layer (run side by side) or one call with the whole file."
+    },
+    "params": {
+      "type": "object",
+      "description": "The values the plugin takes, in the order of their rows.",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_]{0,63}$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/param"
+      }
+    },
+    "contributes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cards": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/card"
+          }
+        },
+        "menu": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/menuItem"
+          }
+        },
+        "toolbar": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/toolbarButton"
+          }
+        }
+      }
+    },
+    "permissions": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "progress",
+          "settings",
+          "commands",
+          "ui.card",
+          "ui.menu",
+          "ui.toolbar"
+        ]
+      }
+    },
+    "commandAllowlist": {
+      "type": "array",
+      "uniqueItems": true,
+      "description": "The commands it may answer with; needs the commands permission.",
+      "items": {
+        "enum": [
+          "setting.set",
+          "plugin.params.set",
+          "object.add",
+          "object.select",
+          "plate.arrange",
+          "slice.start",
+          "toast",
+          "ui.open"
+        ]
+      }
+    },
+    "extensions": {
+      "type": "array",
+      "description": "Only for kind exporter: the file name endings it writes, without the dot.",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9]{1,16}$"
+      }
+    },
+    "printer": {
+      "enum": [
+        "fdm",
+        "resin",
+        "both"
+      ],
+      "default": "both",
+      "description": "Only for kind exporter, where it must be fdm or resin."
+    },
+    "translations": {
+      "type": "object",
+      "description": "Its own text in other languages: {\"de\": {\"English text\": \"German text\"}}.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "exporter"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "extensions",
+          "printer"
+        ],
+        "properties": {
+          "extensions": {
+            "minItems": 1
+          },
+          "printer": {
+            "enum": [
+              "fdm",
+              "resin"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "commandAllowlist"
+        ],
+        "properties": {
+          "commandAllowlist": {
+            "minItems": 1
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "permissions"
+        ],
+        "properties": {
+          "permissions": {
+            "contains": {
+              "const": "commands"
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "param": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "number",
+            "int",
+            "bool",
+            "choice",
+            "string",
+            "color"
+          ]
+        },
+        "default": {
+          "description": "Must fit the type and range. Without one: min or 0, false, the first option, \"\" or #ffffff."
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The choices of a choice param."
+        },
+        "unit": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The row's name; the param's name when left out."
+        },
+        "tip": {
+          "type": "string"
+        },
+        "advanced": {
+          "type": "boolean",
+          "description": "Shown only with the advanced settings."
+        },
+        "section": {
+          "type": "string"
+        },
+        "maxLength": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The longest text a string param takes."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "choice"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "options"
+            ],
+            "properties": {
+              "options": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    "card": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "In capitals, like the built-in cards."
+        },
+        "where": {
+          "enum": [
+            "settings",
+            "object",
+            "results"
+          ],
+          "default": "settings"
+        },
+        "printer": {
+          "enum": [
+            "fdm",
+            "resin",
+            "both"
+          ],
+          "default": "both"
+        },
+        "params": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Params drawn as rows by the host."
+        },
+        "dynamic": {
+          "type": "boolean",
+          "description": "Its items come from hs_event; needs the ui.card permission."
+        },
+        "selection": {
+          "type": "boolean",
+          "description": "A dynamic card that is also told when the selected models change."
+        }
+      }
+    },
+    "menuItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "label"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "menu": {
+          "enum": [
+            "Plugins",
+            "Add",
+            "Calibrate"
+          ],
+          "default": "Plugins"
+        }
+      }
+    },
+    "toolbarButton": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$"
+        },
+        "icon": {
+          "type": "string",
+          "maxLength": 8192,
+          "description": "One of the app's icons (move, rotate, scale, lay-flat, cut, support, drain, measure, paint, arrange, orient, plus, eye, trash, home, layers, close, undo) or a small SVG drawing of at most 8 KiB.",
+          "anyOf": [
+            {
+              "enum": [
+                "move",
+                "rotate",
+                "scale",
+                "lay-flat",
+                "cut",
+                "support",
+                "drain",
+                "measure",
+                "paint",
+                "arrange",
+                "orient",
+                "plus",
+                "eye",
+                "trash",
+                "home",
+                "layers",
+                "close",
+                "undo"
+              ]
+            },
+            {
+              "pattern": "^\\s*<"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "tip": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}
