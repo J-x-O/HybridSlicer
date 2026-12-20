@@ -1008,3 +1008,4 @@ Model tool	Modellwerkzeug	Outil de modèle	Herramienta de modelo
 File format	Dateiformat	Format de fichier	Formato de archivo
 Window extension	Fenstererweiterung	Extension de fenêtre	Extensión de ventana
 Running plugins	Plugins laufen	Exécution des extensions	Ejecutando complementos
+This HybridSlicer can't run the plugin {name} yet.	Diese HybridSlicer-Version kann das Plugin {name} noch nicht ausführen.	Cette version de HybridSlicer ne peut pas encore exécuter l'extension {name}.	Esta versión de HybridSlicer aún no puede ejecutar el complemento {name}.

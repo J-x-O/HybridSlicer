@@ -141,18 +141,20 @@ impl App {
         view.push(Node::Separator);
         view.push(item("view.restore_layout", "Restore default layout").into());
 
-        let add = vec![
+        let mut add = vec![
             item("add.bear", "Starter bear").into(),
             item("add.cube", "Cube, 20 mm").into(),
             item("add.cylinder", "Cylinder, 20 mm wide").into(),
             item("add.sphere", "Sphere, 20 mm").into(),
         ];
+        add.extend(self.plugin_menu_items("Add"));
 
-        let calibrate = if self.resin() {
+        let mut calibrate: Vec<Node> = if self.resin() {
             vec![item("calibrate.exposure", "Exposure test piece").into()]
         } else {
             FDM_CALIBRATIONS.iter().map(|(id, label)| item(id, label).into()).collect()
         };
+        calibrate.extend(self.plugin_menu_items("Calibrate"));
 
         let update = match self.updates.available() {
             Some(v) => tr("Update to {version}…").replace("{version}", &v),
@@ -238,6 +240,11 @@ impl App {
         }
         if let Some(c) = command.id.strip_prefix("key.").and_then(Command::from_id) {
             self.run_command(c, ctx);
+            return;
+        }
+        // A plugin's own item: its ids may end in a number, so it is read before that is split off.
+        if let Some(what) = command.id.strip_prefix("plugin/") {
+            self.run_plugin_item(ctx, what);
             return;
         }
         let (id, n) = super::craft::split_index(&command.id);

@@ -18,11 +18,12 @@ values checked by the host, cards the host draws). This page is HybridSlicer's o
 | `generator` | Makes a model from its values | planned |
 | `mesh-tool` | Changes the selected model | planned |
 | `exporter` | Writes the print in a file format of its own | planned |
-| `ui` | Only adds cards, menu items or toolbar buttons | planned |
+| `ui` | Only adds cards, menu items or toolbar buttons | **works** |
 
-Cards in the print settings drawn from a plugin's values (`contributes.cards` with `params`)
-**work**. Dynamic cards, menu items, toolbar buttons and commands are read and checked in the
-manifest already, and arrive with the `ui` kind.
+Cards, menu items, toolbar buttons and commands **work** for every kind: cards drawn from a
+plugin's values (`params`), cards the plugin fills itself (`dynamic`), and the events and
+commands below. A menu item or button of a `generator` or `mesh-tool` plugin needs that kind,
+so it does nothing yet unless the plugin answers events.
 
 ## Using plugins
 
@@ -85,7 +86,7 @@ noted; pointers are offsets in the plugin's memory.
 | `memory` | memory | The plugin's memory. |
 | `hs_alloc` | `(size) -> ptr` | A block of `size` bytes the host may write, or 0 when there is no room. Never freed: the instance is thrown away after the call. |
 | `hs_run` | `(input, input_len, params, params_len) -> i64` | Does the work. Returns `(len << 32) \| ptr` of the answer, or a negative error code. |
-| `hs_event` | `(event, event_len) -> i64` | Only for plugins with dynamic cards, menu items or buttons (planned). |
+| `hs_event` | `(event, event_len) -> i64` | Only for plugins with dynamic cards, menu items or buttons. Answers an event with JSON, as `hs_run` does; see [Events](#events-hs_event). |
 | `hs_abi_version` | `() -> i32` | Returns `1`. Needed only without an `hs_manifest` section. |
 | `hs_manifest` | `() -> i64` | `(len << 32) \| ptr` of the manifest JSON. Needed only without an `hs_manifest` section. |
 
@@ -178,13 +179,112 @@ Before every call the host checks the values:
 |---|---|
 | `id` | 1 to 64 characters, as for the plugin id. |
 | `title` | The heading, in capitals like the app's own (`PAUSE AT HEIGHT`). |
-| `where` | `settings`: the Plugins tab of the print settings, which shows when any plugin has a card. Planned: `object`, the right panel while preparing; `results`, the right panel with the sliced result. |
+| `where` | `settings`: the Plugins tab of the print settings, which shows when any plugin has a card. `object`: the right panel while preparing, after the model cards. `results`: the right panel with the sliced result. |
 | `printer` | `fdm`, `resin` or `both`. |
 | `params` | The params it shows as rows. They look and behave like the built-in settings: search, Advanced, and back to the preset's value. |
-| `dynamic` | Its items come from `hs_event` (planned; needs `ui.card`). |
+| `dynamic` | Its items come from `hs_event` (needs `ui.card`). |
+| `selection` | For a dynamic card: it is also told when the selected models change. |
 
 A plugin that runs while slicing gets a **Use** switch at the top of its card. It is off until
-the person turns it on.
+the person turns it on. The values of a `params` card belong to the print wherever the card is,
+so presets and projects keep them.
+
+### Menu items and toolbar buttons
+
+`contributes.menu` entries (need `ui.menu`):
+
+| Field | Meaning |
+|---|---|
+| `id` | 1 to 64 characters, as for the plugin id. Sent as the event's `target`. |
+| `label` | The menu text. |
+| `menu` | `Plugins` (default: under the plugin's name in the Plugins menu), `Add` or `Calibrate`. |
+
+`contributes.toolbar` entries (need `ui.toolbar`) go below the plate's own toolbar buttons:
+
+| Field | Meaning |
+|---|---|
+| `id` | As for a menu item. |
+| `icon` | One of the app's icons: `move`, `rotate`, `scale`, `lay-flat`, `cut`, `support`, `drain`, `measure`, `paint`, `arrange`, `orient`, `plus`, `eye`, `trash`, `home`, `layers`, `close`, `undo`. Or a small SVG drawing (at most 8 KiB, starting with `<`); its filled shapes are drawn as outlines. |
+| `tip` | The text shown when the pointer rests on the button. |
+
+## Events (`hs_event`)
+
+A dynamic card, a menu item and a toolbar button talk to the plugin through `hs_event`. Each
+event starts a fresh instance, as `hs_run` does, with the light budget. It runs while the window
+waits, so answer quickly. The event is JSON:
+
+```json
+{"type": "change", "card": "main", "target": "height", "value": 12.5,
+ "values": {"height": 12.5, "twice": false}, "state": {"count": 3},
+ "params": {"height": 10, "command": "M600"},
+ "context": {"printer": "fdm", "stage": "prepare", "objects": 2, "sliced": false,
+             "selection": [{"id": 7, "name": "Cube", "size": [20, 20, 20]}]}}
+```
+
+| Field | Meaning |
+|---|---|
+| `type` | `open` (a dynamic card is shown for the first time), `click` (a button, menu item or toolbar button), `change` (a field of the card), `selection` (the selected models changed, for cards with `"selection": true`). |
+| `card` | The card's id, or `null` for a menu item or toolbar button. |
+| `target` | The id of the button, field, menu item or toolbar button. |
+| `value` | The field's new value for `change`. |
+| `values` | Every field of the card as the person left it. |
+| `state` | What the card's last answer asked to keep (`null` at first). |
+| `params` | The plugin's values in the current print, checked. |
+| `context` | What is on the plate: printer kind, `prepare` or `preview`, the selected models with their size in mm, the number of models, and whether there is a sliced result. |
+
+The answer is JSON; every field is optional:
+
+```json
+{"items": [...], "state": {"count": 4}, "message": "Saved.", "commands": [...]}
+```
+
+- `items`: what the card shows now (see below). Without it, the card keeps its items.
+- `state`: kept for the card and given back with its next event, at most 4 MiB.
+- `message`: a line below the card's items; after a menu item or button, a short note.
+- `commands`: app commands to run (see [Commands](#commands)).
+
+A failed event shows its error at the top of the card (or as a note, for a menu item), and the
+card keeps its items.
+
+### Items
+
+| `type` | Fields | Shows |
+|---|---|---|
+| `heading` | `text` | A line in bold. |
+| `text` | `text` | Plain text that wraps. |
+| `separator` | | A thin line. |
+| `button` | `id`, `label`, `enabled` | A button; a click sends `click`. |
+| `number`, `int` | `id`, `label`, `value`, `min`, `max`, `step`, `unit` | A number to drag or type; sends `change` when the person lets go. |
+| `bool` | `id`, `label`, `value` | A switch. |
+| `choice` | `id`, `label`, `options`, `value` | A list to pick from. |
+| `string` | `id`, `label`, `value`, `multiline` | A text field; sends `change` when the person leaves it. |
+| `row` | `items` | Its items side by side. |
+| `group` | `label`, `items`, `open` | Its items under a heading that folds. |
+
+A field without `value` keeps what the person left in it. At most 500 items and 6 levels of
+`row` and `group`; items of another type, or without the `id` they need, are left out. The text
+of items goes through the plugin's `translations`.
+
+## Commands
+
+An answer's `commands` run in order, and only those in the manifest's `commandAllowlist` (which
+needs the `commands` permission). The person sees the list when installing the plugin. If one
+command is wrong or not allowed, none run. The commands of one answer that change the plate are
+one step of Undo. An answer to a `selection` event may not hold commands.
+
+| Command | Fields | Does |
+|---|---|---|
+| `setting.set` | `key`, `value` | Sets one print setting of the current print, by its saved name (as in a preset file: `layer_height`, `infill_density`, ...). The value must have the setting's type. |
+| `plugin.params.set` | `values` | Sets some of the plugin's own values in the print. |
+| `object.add` | `name`, `mesh` | Adds a model to the plate: `{"vertices": [[x, y, z], ...], "triangles": [[a, b, c], ...]}` in mm, up to 2 million triangles. |
+| `object.select` | `ids` | Selects these models (ids from `context.selection`). |
+| `plate.arrange` | | Arranges the plate. |
+| `slice.start` | | Slices the plate when nothing else is running. |
+| `toast` | `text`, `kind` | Shows a note: `kind` is `info` (default), `warn` or `bad`. |
+| `ui.open` | `what` | Opens a window: `printer`, `material`, `note`, `mixes`, `lists`, `shortcuts`, `about` or `plugins`. |
+
+At most 64 commands in one answer. No command reads or writes a file, changes the person's
+preferences or touches another plugin.
 
 ## Kind `gcode`
 
@@ -256,6 +356,12 @@ AssemblyScript, WebAssembly text), as long as it exports what ABI 1 asks for.
 
 `run` returning `Err` makes `hs_run` return -3, and the slice stops with "it stopped with error
 code -3". With `api: 2` and `progress`, write the reason to the log with `hs_log` first.
+
+For cards, menu items and buttons, `ui_plugin!(manifest = ..., event = event)` makes a plugin
+of kind `ui`, and `event_handler!(event)` adds `hs_event` to a G-code plugin. `event` gets the
+event JSON and returns the answer JSON. `plugins/examples/cube-maker` is a complete `ui` plugin:
+a card beside the model with a size and an **Add cube** button, which lists the selected models,
+and an item in the Add menu. Each adds a cube with `object.add`.
 
 ## For the people working on HybridSlicer
 

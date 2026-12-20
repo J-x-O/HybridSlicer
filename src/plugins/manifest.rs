@@ -219,6 +219,9 @@ pub struct Card {
     /// Its items come from the plugin's `hs_event`.
     #[serde(default)]
     pub dynamic: bool,
+    /// A dynamic card that is also told when the selected models change.
+    #[serde(default)]
+    pub selection: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -235,12 +238,17 @@ fn plugins_menu() -> String {
     "Plugins".into()
 }
 
-/// A toolbar button; read and checked, drawn once the `ui` kind arrives.
+/// The names of the app's own icons a toolbar button may use.
+pub const ICONS: &[&str] = &["move", "rotate", "scale", "lay-flat", "cut", "support", "drain", "measure", "paint", "arrange", "orient", "plus", "eye", "trash", "home", "layers", "close", "undo"];
+/// The largest SVG drawing a toolbar button may bring.
+pub const MAX_ICON_SVG: usize = 8 * 1024;
+
+/// A button on the plate's toolbar, below the built-in ones.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-#[allow(dead_code)]
 pub struct ToolbarButton {
     pub id: String,
+    /// One of [`ICONS`], or a small SVG drawing whose filled shapes are drawn as outlines.
     #[serde(default)]
     pub icon: String,
     #[serde(default)]
@@ -358,6 +366,18 @@ impl Manifest {
         for b in &self.contributes.toolbar {
             if !is_id(&b.id) {
                 return Err(format!("The toolbar button id {:?} must be 1 to 64 letters, digits, dots, dashes or underscores.", b.id));
+            }
+            let svg = b.icon.trim_start().starts_with('<');
+            if svg && b.icon.len() > MAX_ICON_SVG {
+                return Err(format!("The icon of the toolbar button {} is larger than 8 KiB.", b.id));
+            }
+            if !svg && !b.icon.is_empty() && !ICONS.contains(&b.icon.as_str()) {
+                return Err(format!("The toolbar button {} has the icon {:?}; use one of {} or a small SVG drawing.", b.id, b.icon, ICONS.join(", ")));
+            }
+        }
+        for c in &self.contributes.cards {
+            if c.selection && !c.dynamic {
+                return Err(format!("The card {} asks for selection events, which only a dynamic card gets.", c.id));
             }
         }
         if !self.contributes.menu.is_empty() && !matches!(self.kind, Kind::Generator | Kind::MeshTool) {

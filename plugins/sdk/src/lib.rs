@@ -147,6 +147,14 @@ pub mod rt {
     pub const NOT_TEXT: i64 = -2;
     pub const FAILED: i64 = -3;
 
+    pub fn run_event(event: i32, event_len: i32, handle: fn(&serde_json::Value) -> Result<serde_json::Value, String>) -> i64 {
+        let Ok(e) = serde_json::from_slice::<serde_json::Value>(unsafe { bytes(event, event_len) }) else { return BAD_VALUES };
+        match handle(&e).and_then(|a| serde_json::to_vec(&a).map_err(|e| e.to_string())) {
+            Ok(out) => answer(out),
+            Err(_) => FAILED,
+        }
+    }
+
     pub fn run_gcode(input: i32, input_len: i32, params: i32, params_len: i32, run: fn(&super::GcodeLayer, &str, &super::Params) -> Result<String, String>) -> i64 {
         let p = match super::Params::from_json(unsafe { bytes(params, params_len) }) {
             Ok(p) => p,
@@ -159,6 +167,28 @@ pub mod rt {
             Err(_) => FAILED,
         }
     }
+}
+
+/// Answers the window's events with `event`: it gets the event JSON and returns the answer JSON
+/// (see "Events" in docs/plugins.md). Use it beside `gcode_plugin!` for a plugin with a card,
+/// menu items or buttons; a plugin of kind `ui` uses `ui_plugin!` instead.
+#[macro_export]
+macro_rules! event_handler {
+    ($event:path) => {
+        #[no_mangle]
+        pub extern "C" fn hs_event(event: i32, event_len: i32) -> i64 {
+            $crate::rt::run_event(event, event_len, $event)
+        }
+    };
+}
+
+/// Makes a plugin of kind `ui`, which only adds cards, menu items or toolbar buttons.
+#[macro_export]
+macro_rules! ui_plugin {
+    (manifest = $path:literal, event = $event:path) => {
+        $crate::plugin_exports!($path);
+        $crate::event_handler!($event);
+    };
 }
 
 /// Makes a G-code plugin: `manifest` is the path of its manifest JSON (as `include_bytes!`
