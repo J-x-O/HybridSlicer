@@ -116,6 +116,11 @@ Any other import, WASI included, is refused when the plugin is installed.
 
 ## The manifest
 
+`docs/plugin-manifest.schema.json` is a JSON Schema for the manifest. Put
+`"$schema": "<path to it>"` at the top of `manifest.json` and an editor checks the fields as you
+type (the host ignores `$schema`). `--plugin-check` runs the host's own checks, including the
+ones a schema can't make, such as a card naming a param the manifest doesn't list.
+
 ```json
 {
   "abi": 1,
@@ -446,8 +451,10 @@ command line, `--export file.<ending>` uses an installed plugin (or the one give
 
 ## Writing a plugin in Rust
 
-`plugins/sdk` is the `hybridslicer-plugin` crate. It writes the exports and the manifest
-section for you. `plugins/examples/pause-at-height` is a complete plugin:
+`plugins/template` is the place to start: a G-code plugin with two values and a card, ready to
+copy, rename and build with its `build.sh`. `plugins/sdk` is the `hybridslicer-plugin` crate.
+It writes the exports and the manifest section for you. `plugins/examples/pause-at-height` is a
+complete plugin:
 
 ```rust
 //! Pause at height: puts a pause command in front of the first layer at or above a height.
@@ -512,14 +519,48 @@ event JSON and returns the answer JSON. `plugins/examples/cube-maker` is a compl
 a card beside the model with a size and an **Add cube** button, which lists the selected models,
 and an item in the Add menu. Each adds a cube with `object.add`.
 
+## Trying a plugin from an AI agent (MCP)
+
+`hybridslicer --mcp` (see "Use with AI agents" in the manual) offers an agent three ways in:
+
+| Tool | Does |
+|---|---|
+| `plugin_check {path}` | checks a `.wasm` file without installing it; the same report as `--plugin-check` |
+| `plugins_list` | the installed plugins, with each one's values, defaults and ranges, and the files that failed to load |
+| `slice_filament` / `slice_resin` with `plugins` | slices with the listed plugins, without installing them |
+
+`plugins` is a list of `{"path": "plugin.wasm"}` or `{"id": "an.installed.plugin"}`, each with
+optional `"params"`; missing values take their defaults. G-code and layer plugins change the
+print. A file format plugin writes the file when `output_path` ends in one of its `extensions`
+(without an `output_path` the file gets the first of them). The answer lists the plugins that
+ran, with the values they were given. A plugin of a kind that doesn't fit the slice (a model
+tool, a resin plugin in a filament slice) is refused with the reason, and so is an `id` that
+isn't installed.
+
+So an agent can write a plugin, build it, check it, slice a model with it and read the file
+back, all in one loop:
+
+```json
+{"name": "slice_filament", "arguments": {
+  "models": ["cube.stl"], "output_path": "/tmp/cube.gcode",
+  "plugins": [{"path": "target/wasm32-unknown-unknown/release/pause_at_height.wasm", "params": {"height": 10}}]}}
+```
+
+Generators, model tools and `ui` plugins can't be run over MCP; try them with `--plugin-run`
+and the window.
+
 ## For the people working on HybridSlicer
 
 The host is `src/plugins/`:
 - `manifest.rs`: reading and checking manifests and values;
 - `sandbox.rs`: wasmi, the limits and the host imports;
 - `mod.rs`: loading, installing, removing, and choosing the plugins a print runs;
-- `hooks/`: where plugins step into the slicers;
+- `hooks/`: where plugins step into the slicers: `gcode.rs`, `layers.rs` (both layer kinds),
+  `mesh.rs` (generators and model tools) and `export.rs` (file formats);
 - `commands.rs`: what plugins may run.
 
-The window side is `src/app/plugins.rs` and the Plugins tab in `src/app/settings.rs`. Tests
-build their plugins from WebAssembly text (`plugins::testing`).
+The window side is `src/app/plugins.rs` and the Plugins tab in `src/app/settings.rs`; the MCP
+tools are in `src/mcp/tools.rs`. Tests build their plugins from WebAssembly text
+(`plugins::testing`), or use the examples built into `tests/fixtures/plugins`. A test in
+`manifest.rs` keeps the schema's lists (kinds, permissions, commands, icons) in step with the
+host and parses every example manifest and the template's.

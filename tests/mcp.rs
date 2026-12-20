@@ -14,7 +14,16 @@ struct Client {
 
 impl Client {
     fn start() -> Client {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_hybridslicer"))
+        Client::start_in(None)
+    }
+
+    /// With `config`, the program reads its settings and plugins from that folder instead.
+    fn start_in(config: Option<&std::path::Path>) -> Client {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_hybridslicer"));
+        if let Some(dir) = config {
+            cmd.env("HYBRIDSLICER_CONFIG", dir);
+        }
+        let mut child = cmd
             .arg("--mcp")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -194,4 +203,56 @@ fn the_resin_list_holds_the_resins_tested_on_the_printer_asked_about() {
     assert_eq!(tested.len(), 36, "{saturn}");
     assert_eq!(list.len(), general + 36);
     assert!(tested.iter().all(|m| m["tested_layer_height_mm"].as_f64() == Some(0.05) && m["exposure_s"].as_f64().unwrap() >= 1.0));
+}
+
+fn fixture(name: &str) -> String {
+    format!("{}/tests/fixtures/plugins/{name}", env!("CARGO_MANIFEST_DIR"))
+}
+
+#[test]
+fn an_agent_can_check_list_and_slice_with_plugins() {
+    let dir = scratch("plugins");
+    let config = dir.join("config");
+    std::fs::create_dir_all(config.join("plugins")).unwrap();
+    std::fs::copy(fixture("numbered_gcode.wasm"), config.join("plugins/numbered_gcode.wasm")).unwrap();
+    let model = cube_stl(&dir, 20.0);
+    let mut c = Client::start_in(Some(&config));
+    c.request("initialize", json!({"protocolVersion": "2025-06-18"}));
+
+    let ok = c.tool("plugin_check", json!({"path": fixture("pause_at_height.wasm")}));
+    assert_eq!(ok["isError"], false, "{ok}");
+    assert_eq!(ok["structuredContent"]["ok"], true, "{ok}");
+    let bad = dir.join("not-a-plugin.wasm");
+    std::fs::write(&bad, b"nonsense").unwrap();
+    let r = c.tool("plugin_check", json!({"path": bad.display().to_string()}));
+    assert_eq!(r["structuredContent"]["ok"], false, "{r}");
+
+    let list = c.tool("plugins_list", json!({}));
+    let plugins = list["structuredContent"]["plugins"].as_array().unwrap();
+    assert_eq!(plugins.len(), 1, "{list}");
+    assert_eq!(plugins[0]["kind"], "exporter");
+    assert_eq!(plugins[0]["extensions"], json!(["gcn"]));
+
+    // A G-code plugin by path puts exactly one pause in front of the layer at 10 mm, and the
+    // installed file format plugin, by id, writes the numbered file.
+    let out = dir.join("cube.gcn");
+    let r = c.tool("slice_filament", json!({"models": [model], "layer_height": 0.2, "output_path": out.display().to_string(), "plugins": [
+        {"path": fixture("pause_at_height.wasm"), "params": {"height": 10, "command": "M0"}},
+        {"id": "org.hybridslicer.examples.numbered-gcode"}
+    ]}));
+    assert_eq!(r["isError"], false, "{r}");
+    assert_eq!(r["structuredContent"]["plugins"].as_array().unwrap().len(), 2);
+    let text = std::fs::read_to_string(&out).unwrap();
+    assert!(text.lines().next().unwrap().starts_with("N0 M110 N0*"), "{}", &text[..200.min(text.len())]);
+    let pauses: Vec<&str> = text.lines().filter(|l| l.split_whitespace().nth(1) == Some("M0") || l.split('*').next().is_some_and(|c| c.ends_with(" M0"))).collect();
+    assert_eq!(pauses.len(), 1, "{pauses:?}");
+
+    // A plugin of the wrong kind, or an unknown one, is refused with a reason.
+    let r = c.tool("slice_filament", json!({"models": [model], "plugins": [{"path": fixture("subdivide.wasm")}]}));
+    assert_eq!(r["isError"], true);
+    assert!(r["content"][0]["text"].as_str().unwrap().contains("can't be used"), "{r}");
+    let r = c.tool("slice_resin", json!({"models": [model], "plugins": [{"id": "org.example.nothing"}]}));
+    assert_eq!(r["isError"], true);
+    assert!(r["content"][0]["text"].as_str().unwrap().contains("plugins_list"), "{r}");
+    let _ = std::fs::remove_dir_all(&dir);
 }

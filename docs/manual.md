@@ -627,7 +627,7 @@ A plugin can add a file format: for filament prints, type a name with its ending
 
 Plugins change the printer instructions only when you turn them on: with none turned on, the G-code is the same as without plugins. The preview and print time come from the slicer, so they don't show what a G-code plugin adds.
 
-To write a plugin, see `docs/plugins.md` in the source code: it describes the interface and has an example to start from.
+To write a plugin, see `docs/plugins.md` in the source code: it describes the interface, and `plugins/template` is a plugin to start from. An AI agent can write one too: `plugins/AGENTS.md` tells it how, and over [MCP](#use-with-ai-agents-mcp) it can check the plugin and slice with it.
 
 ---
 
@@ -657,6 +657,7 @@ For Claude Code: `claude mcp add hybridslicer -- hybridslicer --mcp`. If the pro
 | `slice_filament` | Slices models (or a calibration model) for a filament printer and writes the G-code. Returns print time, filament use, cost, warnings and a `slice_id`. |
 | `slice_resin` | Slices models for a resin printer and writes SL1, PNG zip, CTB, GOO, NanoDLP, LUMEN or an Anycubic file. Can add supports, hollow the model and add drain holes. Returns time, resin use, floating parts and trapped resin. |
 | `render_layer` | A picture of one layer of a slice: filament layers from above with the line types coloured, resin layers as the exposure picture. |
+| `plugins_list`, `plugin_check` | Lists the installed [plugins](#plugins) with their values, and checks a plugin file without installing it. |
 
 The manual you are reading is also offered to the agent as the resource `hybridslicer://manual`.
 
@@ -672,6 +673,7 @@ The manual you are reading is also offered to the agent as the resource `hybrids
 - Settings are changed by name, for example `{"walls": 4, "infill_pattern": "Gyroid"}`. Settings whose name doesn't say enough are explained in `describe_settings` under `explained`, for example the [Z contouring](#z-contouring) ones (`zaa_enabled`, `zaa_min_z`, `zaa_wall_angle`, `zaa_keep_direction`). `slice_filament` reports `z_contouring` with how many lines were contoured. A wrong name or value comes back as a message that says what is allowed, so the agent can correct itself.
 - Models without a position are arranged on the bed automatically; with `fit_to_bed` too-large models are shrunk. Models can be placed (`x`, `y`), turned (`rotate_z`), scaled and copied.
 - The server reads and writes only the files the agent names. G-code and print files go to a temporary folder unless `output_path` is given.
+- `slice_filament` and `slice_resin` take `plugins`: plugin files or installed plugins, with their values, used for that slice only. An agent can write a plugin, check it and slice a model with it to see what it does. A file format plugin writes the file when `output_path` ends in one of its endings.
 - Nothing is sent to a printer by this server; the agent gets the file and you decide what to do with it.
 - A Flatpak install can't see files outside its sandbox, so use the `.deb`, AppImage, `.msi` or `.dmg` for agents.
 - As always, print a small test first.

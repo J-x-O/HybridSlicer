@@ -57,8 +57,8 @@ Every file starts with a `//!` comment saying what it is for; read it first.
 | `src/mesh.rs` | Triangle meshes: loading, repair, BVH ray casts, `triangulate`, primitives |
 | `src/slicing.rs` | Cutting meshes into layers, shared by both slicers |
 | `src/mcp/` | The MCP server behind `--mcp` (`tools.rs` lists what agents can call) |
-| `src/plugins/` | Plugins: WebAssembly modules run in a wasmi sandbox (`manifest.rs`, `sandbox.rs`, `hooks/`); the window side is `src/app/plugins.rs` |
-| `plugins/` | Not built with the app: the plugin SDK (`sdk/`), example plugins and `AGENTS.md` for writing one |
+| `src/plugins/` | Plugins: WebAssembly modules run in a wasmi sandbox (`manifest.rs`, `sandbox.rs`, `commands.rs`, `items.rs`, and `hooks/` with `gcode.rs`, `layers.rs`, `mesh.rs`, `export.rs`); the window side is `src/app/plugins.rs`, the MCP tools are in `src/mcp/tools.rs` |
+| `plugins/` | Not built with the app: the plugin SDK (`sdk/`), a `template/` to start from, example plugins and `AGENTS.md` for writing one. `docs/plugin-manifest.schema.json` is the manifest's JSON Schema |
 | `src/i18n/translations.tsv` | Interface text: English, German, French, Spanish, tab-separated |
 | `docs/manual.md` | The user manual; pictures in `docs/manual/images/`, remade by `docs/make-pictures.sh` |
 | `release-notes/vX.Y.Z.md` | One file per release |
@@ -137,7 +137,12 @@ The contract for plugin authors is `docs/plugins.md`. To write a plugin, follow
 - A plugin's own text isn't in `translations.tsv`: it brings its own `translations`. The
   window's text about plugins is in the table as usual.
 - `--plugin-check` and `--plugin-run` drive plugins without the menus; prefer them in tests and
-  when checking a change by hand.
+  when checking a change by hand. Over MCP, `plugin_check`, `plugins_list` and the `plugins`
+  argument of `slice_filament` and `slice_resin` do the same (tested in `tests/mcp.rs`).
+- A manifest field, kind, permission, command or icon changes `docs/plugin-manifest.schema.json`
+  too; a test in `manifest.rs` fails when its lists and the host's differ.
+- The examples in `plugins/examples/` that tests use are built into `tests/fixtures/plugins/`
+  by their `build.sh`. Rebuild and commit the `.wasm` when you change an example or the SDK.
 
 ## Interface text
 
