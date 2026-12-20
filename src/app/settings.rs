@@ -224,8 +224,8 @@ fn plugin_tab(
         let b = base.get(&id).cloned().unwrap_or_default();
         let mut u = before.clone();
         if m.kind.runs_in_slice() {
-            let label = format!("{} {}", crate::i18n::tr("Use"), m.name);
-            r.flag(ui, &label, &m.description, &mut u.enabled, b.enabled, false);
+            let label = crate::i18n::tr("Use {name}").replace("{name}", m.tr(&m.name));
+            r.flag(ui, &label, m.tr(&m.description), &mut u.enabled, b.enabled, false);
         }
         for name in &card.params {
             let Some(param) = m.params.get(name) else { continue };

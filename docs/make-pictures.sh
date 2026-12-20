@@ -73,8 +73,18 @@ man resin-drain-holes.png --resin --hollow --tool drain-hole
 man resin-preview.png --resin --supports --hollow --slice
 man resin-cut.png --resin --supports --slice --cut-view
 
+# The Plugins chapter, with the example plugins the tests use installed.
+mkdir -p "$HYBRIDSLICER_CONFIG/plugins"
+cp tests/fixtures/plugins/pause_at_height.wasm tests/fixtures/plugins/feature_flow.wasm tests/fixtures/plugins/numbered_gcode.wasm \
+   tests/fixtures/plugins/stair_steps.wasm tests/fixtures/plugins/subdivide.wasm tests/fixtures/plugins/big_layer_care.wasm "$HYBRIDSLICER_CONFIG/plugins/"
+man fdm-plugins-tab.png --tab 5
+man fdm-plugins-manage.png --window plugins
+big fdm-plugins.png --tab 5
+
 # The German website's pictures, with the program in German (docs/de/).
 theme Dark de
+big de/fdm-plugins.png --tab 5
+rm -rf "$HYBRIDSLICER_CONFIG/plugins"
 big de/fdm-prepare.png
 big de/fdm-preview.png --slice
 big de/fdm-multi-tool.png --printer "Snapmaker U1 (0.4 nozzle)" --slice --demo-paint --scheme Filament --zoom 1.6

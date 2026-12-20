@@ -50,7 +50,7 @@ Options:
   --cut-view                Start with the cut-through view on (resin)
   For pictures in the manual:
   --tool <name>             Start with a tool chosen: move, rotate, scale, lay-flat, cut, paint, measure, support-point, drain-hole
-  --tab <0-4>               Start on this tab of the print settings
+  --tab <0-5>               Start on this tab of the print settings (5: Plugins, when one has values)
   --find <text>             Start with this text in the search box of the print settings
   --window <name>           Open a window: printer, material, send, note, mixes, lists, update,
                             update-prompt (the offer of a made-up newer release), about, shortcuts

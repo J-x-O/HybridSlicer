@@ -16,8 +16,8 @@
     "cards": [{"id": "main", "title": "PAUSE AT HEIGHT", "where": "settings", "printer": "fdm", "params": ["height", "command"]}]
   },
   "translations": {
-    "de": {"PAUSE AT HEIGHT": "PAUSE IN DER HÖHE", "Pause height": "Pausenhöhe", "Pause command": "Pausenbefehl"},
-    "fr": {"PAUSE AT HEIGHT": "PAUSE À UNE HAUTEUR", "Pause height": "Hauteur de la pause", "Pause command": "Commande de pause"},
-    "es": {"PAUSE AT HEIGHT": "PAUSA A UNA ALTURA", "Pause height": "Altura de la pausa", "Pause command": "Comando de pausa"}
+    "de": {"Pause at height": "Pause in der Höhe", "Stops the print at a height so you can swap filament or drop in a magnet.": "Hält den Druck in einer Höhe an, damit Sie das Filament wechseln oder einen Magneten einlegen können.", "PAUSE AT HEIGHT": "PAUSE IN DER HÖHE", "Pause height": "Pausenhöhe", "Pause command": "Pausenbefehl"},
+    "fr": {"Pause at height": "Pause à une hauteur", "Stops the print at a height so you can swap filament or drop in a magnet.": "Arrête l'impression à une hauteur pour changer de filament ou glisser un aimant.", "PAUSE AT HEIGHT": "PAUSE À UNE HAUTEUR", "Pause height": "Hauteur de la pause", "Pause command": "Commande de pause"},
+    "es": {"Pause at height": "Pausa a una altura", "Stops the print at a height so you can swap filament or drop in a magnet.": "Detiene la impresión a una altura para cambiar el filamento o meter un imán.", "PAUSE AT HEIGHT": "PAUSA A UNA ALTURA", "Pause height": "Altura de la pausa", "Pause command": "Comando de pausa"}
   }
 }

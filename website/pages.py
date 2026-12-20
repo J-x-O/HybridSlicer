@@ -51,6 +51,9 @@ def home(c, image_map, version, downloads, readme, **_):
         ("fdm-find.png", t("Find any setting", "Jede Einstellung finden"),
          t("Type a few letters in the search box and every matching setting shows up, whichever tab it is on.", "Ein paar Buchstaben ins Suchfeld tippen, und jede passende Einstellung erscheint, egal in welchem Reiter sie steht."),
          t("Search: “seam” finds every seam setting", "Suche: „naht“ findet jede Einstellung zur Naht")),
+        ("fdm-plugins.png", t("Plugins", "Plugins"),
+         t("Install plugins that change the print, then turn them on and set their values in the print settings.", "Plugins installieren, die den Druck ändern, und sie in den Druckeinstellungen einschalten und einstellen."),
+         t("Plugins: the cards of two plugins in the print settings", "Plugins: die Karten zweier Plugins in den Druckeinstellungen")),
     ]
     tabs, imgs = "", ""
     for i, (f, title, desc, cap) in enumerate(shots):
@@ -92,6 +95,16 @@ def home(c, image_map, version, downloads, readme, **_):
             (t("Hollowing &amp; drain holes", "Aushöhlen &amp; Ablauflöcher"), t("Chosen wall thickness, an optional inner lattice, and drain holes at the lowest point or by hand: round, oval or a funnel, as deep as you set them.", "Wählbare Wandstärke, optionales Innengitter und Ablauflöcher am tiefsten Punkt oder von Hand: rund, oval oder als Trichter, so tief wie eingestellt.")),
             (t("Checks before printing", "Prüfungen vor dem Druck"), t("Warnings for parts that start in mid-air and resin trapped inside, with time, volume and cost.", "Warnungen bei Teilen, die in der Luft beginnen, und eingeschlossenem Resin — mit Zeit, Volumen und Kosten.")),
             (t("Every common file", "Alle gängigen Dateien"), t("SL1, CTB, GOO, Anycubic, NanoDLP and LUMEN — or G-code for Marlin, Klipper and RepRapFirmware.", "SL1, CTB, GOO, Anycubic, NanoDLP und LUMEN — oder G-Code für Marlin, Klipper und RepRapFirmware.")),
+        ],
+    ) + group(
+        "04 / Plugins", t("Add what you need", "Ergänzen, was Sie brauchen"),
+        t("Plugins add features without a new version: one file each, in a sandbox, the same on every system.", "Plugins ergänzen Funktionen ohne neue Version: je eine Datei, in einer Sandbox, auf jedem System gleich."),
+        [
+            (t("Change the print", "Den Druck ändern"), t("Change the G-code, each layer's lines, or each resin layer's exposure and lift — with values saved in the print settings.", "G-Code, die Linien jeder Schicht oder Belichtung und Hub jeder Resin-Schicht ändern — mit Werten, die in den Druckeinstellungen gespeichert werden.")),
+            (t("Models and file formats", "Modelle und Dateiformate"), t("Make models from a few values, change the selected model, or save in a file format of your own.", "Modelle aus wenigen Werten erzeugen, das gewählte Modell ändern oder in einem eigenen Dateiformat speichern.")),
+            (t("Cards, menus and buttons", "Karten, Menüs und Knöpfe"), t("Plugins add cards, menu items and toolbar buttons; what they change, Undo takes back in one step.", "Plugins fügen Karten, Menüeinträge und Werkzeugknöpfe hinzu; was sie ändern, nimmt Rückgängig in einem Schritt zurück.")),
+            (t("Safe by design", "Sicher gebaut"), t("No access to your files or the network. A plugin that wants more says so before it is installed.", "Kein Zugriff auf Ihre Dateien oder das Netz. Ein Plugin, das mehr möchte, sagt es vor der Installation.")),
+            (t("Write your own — or let an agent", "Selbst schreiben — oder einen Agenten lassen"), t("A template, a Rust library and eight examples; AI agents check plugins and slice with them over MCP.", "Eine Vorlage, eine Rust-Bibliothek und acht Beispiele; KI-Agenten prüfen Plugins und slicen damit über MCP.")),
         ],
     )
 

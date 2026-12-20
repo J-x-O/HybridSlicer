@@ -7,6 +7,7 @@
   "version": "1.0.0",
   "author": "Your name",
   "description": "Writes a note into the G-code every few layers. A starting point for a plugin of your own.",
+  "hybridslicer": ">=0.33.0",
   "kind": "gcode",
   "mode": "layers",
   "params": {

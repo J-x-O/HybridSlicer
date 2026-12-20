@@ -160,10 +160,24 @@ Craft apps.
 </details>
 
 <details>
+<summary><b>Plugins</b></summary>
+
+- **Add features with plugins**: one `.wasm` file each, run in a sandbox without access to your files or the
+  network, the same file on every system. Install one from *Plugins › Install plugin…* or by dropping it on the window.
+- Plugins can change the G-code (a pause at a height), each layer's lines before the G-code is written,
+  or each resin layer's exposure and lift; make models or change the selected one; write file formats of their
+  own; and add cards, menu items and toolbar buttons. Their values are saved with the print settings.
+- Write your own from `plugins/template`, with the Rust library in `plugins/sdk`, eight examples and the contract
+  in [docs/plugins.md](docs/plugins.md). AI agents get their own notes in `plugins/AGENTS.md`.
+
+</details>
+
+<details>
 <summary><b>For AI agents</b></summary>
 
 `hybridslicer --mcp` runs an MCP server, so assistants such as Claude can look up printers and settings,
-slice for filament or resin printers, and see layer pictures, all without a window (see the
+slice for filament or resin printers, and see layer pictures, all without a window. They can also check
+plugins and slice with them (see the
 [manual](docs/manual.md#use-with-ai-agents-mcp)).
 
 </details>
@@ -195,7 +209,7 @@ once with `sudo sed -i 's#github.io/HybridSliceCraft#github.io/HybridSlicer#' /e
 The Flatpak file installs with:
 
 ```bash
-flatpak install --user HybridSlicer-0.32.0-x86_64.flatpak
+flatpak install --user HybridSlicer-0.33.0-x86_64.flatpak
 ```
 
 **Updates.** At start the program asks GitHub once for the newest release (nothing else is sent; *Help ›
@@ -323,6 +337,7 @@ All of them are pinned to one commit of craft-libs in `Cargo.toml`.
 | `src/resin/` | Resin slicer: supports and raft, hollowing, rasterising on the graphics card or processor, file formats |
 | `src/slicing.rs`, `src/geom.rs`, `src/mesh.rs` | Cutting meshes into layers, 2D polygons, triangle meshes |
 | `src/mcp/` | The MCP server behind `--mcp` |
+| `src/plugins/`, `plugins/` | The plugin host (a wasmi sandbox, manifests, hooks into both slicers) and the plugin SDK, template and examples |
 | `src/i18n/translations.tsv` | Interface text in English, German, French and Spanish |
 
 </details>
