@@ -394,6 +394,9 @@ pub struct App {
     /// What each plugin card that fills itself shows now.
     pub plugin_cards: plugins::CardStates,
     pub plugin_icons: plugins::IconCache,
+    /// A model plugin asking for its values, and the values each one ran with last.
+    pub model_run: Option<plugins::ModelRun>,
+    pub plugin_values: std::collections::HashMap<String, serde_json::Map<String, serde_json::Value>>,
     /// Help › About was asked for, or is open.
     pub show_about: bool,
     pub about: about::About,
@@ -602,6 +605,8 @@ impl App {
             pending_installs: Vec::new(),
             plugin_cards: Default::default(),
             plugin_icons: Default::default(),
+            model_run: None,
+            plugin_values: Default::default(),
             show_about: false,
             about: Default::default(),
             updates: updates::Updates::default(),
@@ -684,6 +689,12 @@ impl App {
         app.apply_picture_options(&opts);
         if let Some(file) = &opts.plugin_run {
             match crate::plugins::Plugin::from_file(file) {
+                Ok(p) if matches!(p.manifest.kind, crate::plugins::manifest::Kind::Generator | crate::plugins::manifest::Kind::MeshTool) => {
+                    if let Err(e) = app.run_model_plugin_now(&cc.egui_ctx, p, &opts.plugin_params) {
+                        eprintln!("{e}");
+                        std::process::exit(2);
+                    }
+                }
                 Ok(p) => {
                     let p = app.plugins.add_for_this_run(p);
                     let u = crate::profiles::PluginUse { enabled: true, params: opts.plugin_params.clone() };

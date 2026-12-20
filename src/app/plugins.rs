@@ -41,6 +41,13 @@ pub type CardStates = HashMap<(String, String), CardState>;
 /// An SVG toolbar icon as outlines in a -1..1 square, or none when it can't be read.
 pub type IconCache = HashMap<String, Option<Vec<Vec<Vec2>>>>;
 
+/// A model plugin waiting for the person to set its values before it runs.
+pub struct ModelRun {
+    pub plugin: Arc<Plugin>,
+    pub target: String,
+    pub values: Map<String, Value>,
+}
+
 /// What the person did in a card this frame, sent to the plugin after drawing.
 struct CardEvent {
     kind: &'static str,
@@ -112,14 +119,56 @@ impl App {
         self.plugin_click(ctx, &p, target);
     }
 
-    /// A menu item or toolbar button of a plugin was clicked.
+    /// A menu item or toolbar button of a plugin was clicked. A model plugin makes or changes a
+    /// model, after asking for its values when it has any; other plugins are sent the click.
     fn plugin_click(&mut self, ctx: &egui::Context, p: &Arc<Plugin>, target: &str) {
-        if matches!(p.manifest.kind, Kind::Generator | Kind::MeshTool) && !p.has_events() {
-            let text = i18n::tr("This HybridSlicer can't run the plugin {name} yet.").replace("{name}", &p.manifest.name);
-            self.toast(ctx, ToastKind::Bad, text);
+        if !matches!(p.manifest.kind, Kind::Generator | Kind::MeshTool) {
+            self.plugin_event(ctx, p, None, "click", target, Value::Null);
             return;
         }
-        self.plugin_event(ctx, p, None, "click", target, Value::Null);
+        if p.manifest.kind == Kind::MeshTool && self.selected().is_none() {
+            self.toast(ctx, ToastKind::Info, i18n::tr("Select a model first."));
+            return;
+        }
+        let values = self.plugin_values.get(p.id()).cloned().unwrap_or_default();
+        if p.manifest.params.0.is_empty() {
+            self.run_model_plugin(ctx, Arc::clone(p), target.to_owned(), values);
+        } else {
+            let values = p.manifest.resolve(&values).unwrap_or_else(|_| p.manifest.resolve(&Map::new()).unwrap_or_default());
+            self.model_run = Some(ModelRun { plugin: Arc::clone(p), target: target.to_owned(), values });
+        }
+    }
+
+    /// Runs a generator or a mesh tool in the background; the new or changed model is one step
+    /// of Undo.
+    fn run_model_plugin(&mut self, ctx: &egui::Context, p: Arc<Plugin>, target: String, values: Map<String, Value>) {
+        use crate::plugins::hooks::mesh;
+        let params = match p.manifest.resolve(&values) {
+            Ok(v) => v,
+            Err(e) => {
+                self.toast(ctx, ToastKind::Bad, e);
+                return;
+            }
+        };
+        self.plugin_values.insert(p.id().to_owned(), values);
+        let (bx, by) = self.bed();
+        let context = mesh::context(p.manifest.kind, &target, if self.resin() { "resin" } else { "fdm" }, [bx, by, self.build_height()]);
+        let name = p.manifest.name.clone();
+        let label = i18n::tr("Running {name}").replace("{name}", &name);
+        if p.manifest.kind == Kind::Generator {
+            self.spawn_job(&label, move |progress| {
+                let m = mesh::generate(&p, &params, context, &progress.plugin_hooks())?;
+                Ok(super::JobOutcome::Imported(vec![(name, m, Vec::new())], Vec::new()))
+            });
+        } else {
+            let Some(o) = self.selected() else { return };
+            let (object, model) = (o.id, Arc::clone(&o.mesh));
+            self.spawn_job(&label, move |progress| {
+                let m = mesh::transform(&p, &model, &params, context, &progress.plugin_hooks())?;
+                let note = format!("{name}: {} → {} triangles.", model.t.len(), m.t.len());
+                Ok(super::JobOutcome::Remeshed { object, mesh: m, note })
+            });
+        }
     }
 
     /// Runs a Plugins menu command; false when `id` isn't one.
@@ -230,6 +279,24 @@ impl App {
             match self.plugins.remove(&id) {
                 Ok(()) => self.toast(&ctx, ToastKind::Info, i18n::tr("Removed the plugin.")),
                 Err(e) => self.toast(&ctx, ToastKind::Bad, e),
+            }
+        }
+
+        if let Some(mut run) = self.model_run.take() {
+            let mut open = true;
+            let what = if run.plugin.manifest.kind == Kind::Generator { "Add" } else { "Apply" };
+            let m = Arc::clone(&run.plugin);
+            let answer = dialog(ui, &m.manifest.name, &mut open, 420.0, vec![button(what, DialogRole::Accept, true)], |ui| {
+                if !m.manifest.description.is_empty() {
+                    ui.label(RichText::new(m.manifest.tr(&m.manifest.description)).color(ui_dim()));
+                    ui.add_space(4.0);
+                }
+                param_rows(ui, &m.manifest, &mut run.values);
+            });
+            if answer == Answer::Picked(0) {
+                self.run_model_plugin(&ctx, run.plugin, run.target, run.values);
+            } else if answer == Answer::Open && open {
+                self.model_run = Some(run);
             }
         }
 
@@ -538,10 +605,72 @@ impl App {
     }
 }
 
-/// A plugin's items for one menu, with command ids `plugin/<plugin id>/<item id>`.
+/// A plugin's items for one menu, with command ids `plugin/<plugin id>/<item id>`. A
+/// generator without menu items of its own is in the Add menu, and a mesh tool's items are all
+/// in the right-click menu of a model (`Model`); a mesh tool without items has one of its name
+/// there and in the Plugins menu.
 fn plugin_items(p: &Plugin, menu: &str) -> Vec<Node> {
     let m = &p.manifest;
-    m.contributes.menu.iter().filter(|i| i.menu == menu).map(|i| Item::new(CommandRef::new(format!("plugin/{}/{}", m.id, i.id)), m.tr(&i.label)).english(&i.label).into()).collect()
+    let entry = |id: &str, label: &str| -> Node { Item::new(CommandRef::new(format!("plugin/{}/{id}", m.id)), m.tr(label)).english(label).into() };
+    let tool = m.kind == Kind::MeshTool && menu == "Model";
+    let mut out: Vec<Node> = m.contributes.menu.iter().filter(|i| i.menu == menu || tool).map(|i| entry(&i.id, &i.label)).collect();
+    let auto = matches!((m.kind, menu), (Kind::Generator, "Add") | (Kind::MeshTool, "Model" | "Plugins"));
+    if auto && m.contributes.menu.is_empty() {
+        let label = if m.params.0.is_empty() { m.name.clone() } else { format!("{}…", m.name) };
+        out.push(entry("run", &label));
+    }
+    out
+}
+
+/// Rows for a plugin's values, as the model plugins ask for them before they run.
+fn param_rows(ui: &mut egui::Ui, m: &crate::plugins::manifest::Manifest, values: &mut Map<String, Value>) {
+    use crate::plugins::manifest::ParamType;
+    egui::Grid::new(("plugin_values", &m.id)).num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+        for (name, p) in &m.params.0 {
+            let label = ui.label(m.tr(p.shown_name(name)));
+            if !p.tip.is_empty() {
+                label.on_hover_text(m.tr(&p.tip));
+            }
+            let v = values.get(name).cloned().unwrap_or_else(|| p.default_value());
+            let new = match p.kind {
+                ParamType::Number | ParamType::Int => {
+                    let mut x = v.as_f64().unwrap_or(0.0);
+                    let mut drag = egui::DragValue::new(&mut x).range(p.min.unwrap_or(-1e6)..=p.max.unwrap_or(1e6)).speed(if p.kind == ParamType::Int { 1.0 } else { 0.1 });
+                    if p.kind == ParamType::Int {
+                        drag = drag.max_decimals(0);
+                    }
+                    if !p.unit.is_empty() {
+                        drag = drag.suffix(format!(" {}", m.tr(&p.unit)));
+                    }
+                    ui.add(drag);
+                    if p.kind == ParamType::Int { Value::from(x.round() as i64) } else { Value::from(x) }
+                }
+                ParamType::Bool => {
+                    let mut b = v.as_bool().unwrap_or(false);
+                    ui.checkbox(&mut b, "");
+                    Value::Bool(b)
+                }
+                ParamType::Choice => {
+                    let mut c = v.as_str().unwrap_or_default().to_string();
+                    egui::ComboBox::from_id_salt(("plugin_value", &m.id, name)).selected_text(m.tr(&c)).show_ui(ui, |ui| {
+                        for o in &p.options {
+                            ui.selectable_value(&mut c, o.clone(), m.tr(o));
+                        }
+                    });
+                    Value::String(c)
+                }
+                ParamType::String | ParamType::Color => {
+                    let mut t = v.as_str().unwrap_or_default().to_string();
+                    ui.text_edit_singleline(&mut t);
+                    Value::String(t)
+                }
+            };
+            if let Some(ok) = p.check(&new) {
+                values.insert(name.clone(), ok);
+            }
+            ui.end_row();
+        }
+    });
 }
 
 /// The app's icon a toolbar button names, if it names one.
@@ -682,5 +811,33 @@ fn draw_items(ui: &mut egui::Ui, list: &[CardItem], values: &mut Map<String, Val
                 egui::CollapsingHeader::new(m.tr(label)).id_salt(salt).default_open(*open).show(ui, |ui| draw_items(ui, inner, values, events, m, salt));
             }
         }
+    }
+}
+
+impl App {
+    /// `--plugin-run` with a generator or a mesh tool: adds its model, or changes every model on
+    /// the plate, before anything is sliced.
+    pub(super) fn run_model_plugin_now(&mut self, ctx: &egui::Context, p: Plugin, values: &Map<String, Value>) -> Result<(), String> {
+        use crate::plugins::hooks::mesh;
+        let params = p.manifest.resolve(values)?;
+        let (bx, by) = self.bed();
+        let context = mesh::context(p.manifest.kind, "run", if self.resin() { "resin" } else { "fdm" }, [bx, by, self.build_height()]);
+        if p.manifest.kind == Kind::Generator {
+            let m = mesh::generate(&p, &params, context, &Default::default())?;
+            self.finish_import(ctx, vec![(p.manifest.name.clone(), m, Vec::new())], Vec::new());
+            return Ok(());
+        }
+        let jobs: Vec<(u64, Arc<crate::mesh::Mesh>)> = self.plate().objects.iter().map(|o| (o.id, Arc::clone(&o.mesh))).collect();
+        for (id, model) in jobs {
+            let m = mesh::transform(&p, &model, &params, context.clone(), &Default::default())?;
+            if let Some(o) = self.plate_mut().objects.iter_mut().find(|o| o.id == id) {
+                o.report = m.report();
+                o.mesh = Arc::new(m);
+                o.mesh_id = crate::scene::next_id();
+                o.clear_paint(crate::scene::Channel::Filament);
+                o.clear_paint(crate::scene::Channel::Marks);
+            }
+        }
+        Ok(())
     }
 }

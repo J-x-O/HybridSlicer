@@ -621,7 +621,7 @@ A **plugin** adds something to HybridSlicer without a new version of it: for exa
 
 **Use** it in the print settings: plugins with values get a **Plugins** tab, with a card for each plugin. Turn on **Use** for the plugins this print should run and set their values; they are saved with the print settings, so a saved preset or project keeps them. A project that uses a plugin you don't have slices without it and says so under WORTH CHECKING.
 
-A plugin can also add to the window: a card beside the model or under the sliced result, items in the **Add**, **Calibrate** or **Plugins** menu (each plugin's own items are under its name), and buttons below the plate's toolbar. What such a card or button does, it does through the commands you agreed to when installing it, and **Undo** takes back what it changed on the plate in one step.
+A plugin can make models, found in the **Add** menu, or change the selected model, found in its right-click menu and the **Plugins** menu; one with values asks for them first, and **Undo** takes the change back. A plugin can also add to the window: a card beside the model or under the sliced result, items in the **Add**, **Calibrate** or **Plugins** menu (each plugin's own items are under its name), and buttons below the plate's toolbar. What such a card or button does, it does through the commands you agreed to when installing it, and **Undo** takes back what it changed on the plate in one step.
 
 **Plugins › Manage plugins…** lists what is installed and removes plugins, and lists any plugin files that didn't load with the reason. Start with `--no-plugins` to run without any of them.
 

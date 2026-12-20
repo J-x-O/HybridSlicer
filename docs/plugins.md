@@ -15,15 +15,15 @@ values checked by the host, cards the host draws). This page is HybridSlicer's o
 | `gcode` | Changes the finished G-code of a filament print | **works** |
 | `fdm-layers` | Changes each layer's paths before the G-code is written | **works** |
 | `resin-layers` | Changes each resin layer's exposure and lift | **works** |
-| `generator` | Makes a model from its values | planned |
-| `mesh-tool` | Changes the selected model | planned |
+| `generator` | Makes a model from its values | **works** |
+| `mesh-tool` | Changes the selected model | **works** |
 | `exporter` | Writes the print in a file format of its own | planned |
 | `ui` | Only adds cards, menu items or toolbar buttons | **works** |
 
 Cards, menu items, toolbar buttons and commands **work** for every kind: cards drawn from a
 plugin's values (`params`), cards the plugin fills itself (`dynamic`), and the events and
-commands below. A menu item or button of a `generator` or `mesh-tool` plugin needs that kind,
-so it does nothing yet unless the plugin answers events.
+commands below. A menu item or button of a `generator` or `mesh-tool` plugin runs the plugin
+itself instead of sending an event.
 
 ## Using plugins
 
@@ -367,6 +367,42 @@ the PNG zip's manifest). The rest goes into `.ctb` and `.goo`, the lift into `.g
 files; other formats use the print's own values, and the slice says so under WORTH CHECKING.
 The print time follows the changes.
 
+## Kinds `generator` and `mesh-tool`
+
+A **generator** makes a model: its `hs_run` gets an empty `input` and its values, and answers
+with a model. A **mesh tool** changes the selected model: its `input` is that model, and it
+answers with the changed one, in the same coordinates (the model's own, before it is moved or
+turned on the plate).
+
+Models go both ways in a small binary form, all numbers little-endian:
+
+```text
+"HSM1"                       4 bytes
+vertex count, triangle count u32 each
+the vertices                 f32 x, y, z each, in mm
+the triangles                u32 a, b, c each: numbers of vertices, counter-clockwise seen from outside
+```
+
+The host checks every number: at most 6 million vertices and 4 million triangles, every
+vertex within 100 m, every triangle naming vertices that exist. A model that isn't closed is
+still used; the MODEL card then shows what is wrong, and Repair is there.
+
+Where they show:
+- A generator is in the **Add** menu under its name (`Name…` when it has values), unless it
+  lists menu items of its own. A mesh tool is in the right-click menu of a model and in the
+  **Plugins** menu; when it lists menu items, they all show in the right-click menu too.
+- A plugin with values asks for them in a small dialog first, and remembers them for the rest
+  of the session.
+- It runs in the background, like slicing, with the larger budget. The new model is placed on
+  the plate like an imported one; the changed model keeps its place. Either is one step of Undo.
+- `_context` is `{"kind": "generator" or "mesh-tool", "target": "<menu item or button id, or run>",
+  "printer": "fdm" or "resin", "bed": [x, y, height]}`, so one plugin can offer several models
+  through its menu items.
+
+`--plugin-run` with a generator adds its model before anything else happens, and with a mesh
+tool changes every model on the plate, so both can be tried without the window:
+`hybridslicer --empty --plugin-run stair_steps.wasm --plugin-params '{"steps": 3}' --export out.gcode`.
+
 ## Writing a plugin in Rust
 
 `plugins/sdk` is the `hybridslicer-plugin` crate. It writes the exports and the manifest
@@ -417,6 +453,11 @@ gives `run` the input as a `serde_json::Value` and sends back the `Value` it ret
 `plugins/examples/feature-flow` (more or less plastic for one kind of line) and
 `plugins/examples/big-layer-care` (slower lifts after big resin layers); both are built into
 `tests/fixtures/plugins` by their `build.sh` and tested by the slicer.
+
+For models, `generator_plugin!(manifest = ..., run = run)` gives `run` the values and takes a
+`Mesh` back, and `mesh_tool_plugin!(manifest = ..., run = run)` gives `run` the model and the
+values. `Mesh` holds `vertices` and `triangles` and reads and writes the `HSM1` form. See
+`plugins/examples/stair-steps` and `plugins/examples/subdivide`.
 
 For cards, menu items and buttons, `ui_plugin!(manifest = ..., event = event)` makes a plugin
 of kind `ui`, and `event_handler!(event)` adds `hs_event` to a G-code plugin. `event` gets the

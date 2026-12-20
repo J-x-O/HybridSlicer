@@ -1,0 +1,21 @@
+{
+  "abi": 1,
+  "api": 1,
+  "id": "org.hybridslicer.examples.stair-steps",
+  "name": "Stair steps",
+  "version": "1.0.0",
+  "author": "HybridSlicer",
+  "description": "A block of steps, each one lower than the one behind it: a quick test of layer lines and small top surfaces. An example of a plugin that makes a model.",
+  "kind": "generator",
+  "params": {
+    "steps": {"type": "int", "min": 1, "max": 50, "default": 5, "label": "Steps"},
+    "step_height": {"type": "number", "min": 0.2, "max": 50, "default": 4, "unit": "mm", "label": "Step height"},
+    "step_depth": {"type": "number", "min": 0.5, "max": 50, "default": 6, "unit": "mm", "label": "Step depth"},
+    "width": {"type": "number", "min": 1, "max": 200, "default": 20, "unit": "mm", "label": "Width"}
+  },
+  "translations": {
+    "de": {"Stair steps": "Treppenstufen", "Steps": "Stufen", "Step height": "Stufenhöhe", "Step depth": "Stufentiefe", "Width": "Breite"},
+    "fr": {"Stair steps": "Marches d'escalier", "Steps": "Marches", "Step height": "Hauteur de marche", "Step depth": "Profondeur de marche", "Width": "Largeur"},
+    "es": {"Stair steps": "Escalones", "Steps": "Escalones", "Step height": "Altura del escalón", "Step depth": "Fondo del escalón", "Width": "Ancho"}
+  }
+}

@@ -210,6 +210,7 @@ impl App {
             nodes.push(self.keyed(Command::Orient, "Auto-orient").into());
             nodes.push(item("model.repair", "Repair").into());
             nodes.push(item("model.split", "Split into parts").into());
+            nodes.extend(self.plugin_menu_items("Model"));
             if self.selection.len() > 1 {
                 nodes.push(item("edit.merge", "Merge into one").into());
             }
