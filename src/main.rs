@@ -19,6 +19,7 @@ mod meshops;
 mod mixing;
 mod network;
 mod paint;
+mod plugins;
 mod prefs;
 mod profiles;
 mod project;
@@ -72,6 +73,12 @@ Options:
     --export <file>           Also save the print (.goo, .ctb, .sl1, .zip, .nanodlp, .lumen, Anycubic types) and time it
   --bench-fdm <model>       No window: slice the model for the first filament printer and print timings
     (takes --layer-height, --runs, --export <file.gcode>, --scale <factor>, --supports and --tree for tree supports)
+  Plugins (see docs/plugins.md):
+  --no-plugins              Start without any plugins (also HYBRIDSLICER_NO_PLUGINS=1)
+  --plugins <dir>           Also load the plugins in this folder, for this run only
+  --plugin-check <file>     No window: check a plugin file and print a report as JSON
+  --plugin-run <file>       Use this plugin for this run without installing it, turned on for the print
+    --plugin-params <json>    Its values, like '{\"height\": 10}'
   --mcp                     Run as an MCP server for AI agents (JSON-RPC on standard input and output, no window)
   --help                    Show this help
 ";
@@ -157,6 +164,14 @@ fn parse_args() -> Result<StartOptions, String> {
                 o.export = Some(PathBuf::from(path));
                 o.slice = true;
             }
+            "--no-plugins" => {}
+            "--plugins" => crate::plugins::add_extra_folder(PathBuf::from(it.next().ok_or("--plugins needs a folder")?)),
+            "--plugin-run" => o.plugin_run = Some(PathBuf::from(it.next().ok_or("--plugin-run needs a plugin file")?)),
+            "--plugin-params" => {
+                let v = it.next().ok_or("--plugin-params needs JSON values")?;
+                let parsed: serde_json::Value = serde_json::from_str(&v).map_err(|e| format!("--plugin-params: {e}"))?;
+                o.plugin_params = parsed.as_object().cloned().ok_or("--plugin-params needs a JSON object, like {\"height\": 10}")?;
+            }
             "--help" | "-h" => {
                 print!("{HELP}");
                 std::process::exit(0);
@@ -217,6 +232,11 @@ fn main() {
     if app::finish_update() {
         return;
     }
+    if std::env::args().any(|a| a == "--no-plugins") {
+        // Read by every part that loads plugins, the MCP server included. Set while the program
+        // still runs on one thread.
+        std::env::set_var("HYBRIDSLICER_NO_PLUGINS", "1");
+    }
     // An agent talks to the program through its standard input and output, so
     // neither the window nor the console may get in the way.
     if std::env::args().any(|a| a == "--mcp") {
@@ -224,6 +244,16 @@ fn main() {
     }
     #[cfg(windows)]
     attach_parent_console();
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(at) = args.iter().position(|a| a == "--plugin-check") {
+        let Some(file) = args.get(at + 1) else {
+            eprintln!("--plugin-check needs a plugin file");
+            std::process::exit(2);
+        };
+        let (ok, report) = plugins::check_report(std::path::Path::new(file));
+        println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+        std::process::exit(if ok { 0 } else { 1 });
+    }
     if let Some(b) = parse_bench() {
         let result = b.and_then(|o| if o.fdm { bench::run_fdm(&o) } else { bench::run(&o) });
         if let Err(e) = result {

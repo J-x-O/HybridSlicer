@@ -46,6 +46,7 @@ HybridSlicer slices models for **filament (FDM)** printers and **resin (MSLA)** 
   - [Exposure test piece](#exposure-test-piece)
   - [The preview and cut view](#the-resin-preview-and-cut-view)
   - [Saving the print](#saving-the-print)
+- [Plugins](#plugins)
 - [Use with AI agents (MCP)](#use-with-ai-agents-mcp)
 - [Tips for both](#tips-for-both)
 - [Keyboard shortcuts](#keyboard-shortcuts)
@@ -612,6 +613,22 @@ The **cut view** slices the model open so you can look at supports, walls and th
 
 ---
 
+# Plugins
+
+A **plugin** adds something to HybridSlicer without a new version of it: for example a pause at a height, a change to every layer's G-code, and later new model shapes or file formats. A plugin is one `.wasm` file and works on every system.
+
+**Install** a plugin with **Plugins › Install plugin…**, or drop its file on the window. A plugin that wants to do more than its own work (add menu items, run commands, keep values of its own) shows what it may do first, and is installed only when you agree. Plugins can't read or change your files or use the network.
+
+**Use** it in the print settings: plugins with values get a **Plugins** tab, with a card for each plugin. Turn on **Use** for the plugins this print should run and set their values; they are saved with the print settings, so a saved preset or project keeps them. A project that uses a plugin you don't have slices without it and says so under WORTH CHECKING.
+
+**Plugins › Manage plugins…** lists what is installed and removes plugins, and lists any plugin files that didn't load with the reason. Start with `--no-plugins` to run without any of them.
+
+Plugins change the printer instructions only when you turn them on: with none turned on, the G-code is the same as without plugins. The preview and print time come from the slicer, so they don't show what a G-code plugin adds.
+
+To write a plugin, see `docs/plugins.md` in the source code: it describes the interface and has an example to start from.
+
+---
+
 # Use with AI agents (MCP)
 
 HybridSlicer can run as an **MCP server** (Model Context Protocol), so an AI agent, such as Claude or another assistant that supports MCP, can slice models for you. It runs without a window and talks over standard input and output.
@@ -699,5 +716,6 @@ Run `hybridslicer --help` for every option. Useful ones:
 - `--resin` starts in resin mode; `--slice` slices at start; `--supports`, `--hollow` and `--cut-view` set up a resin model.
 - `--bench-fdm model.stl` and `--bench-resin model.stl` time the slicers.
 - `--mcp` runs the program as an MCP server for AI agents, with no window (see [Use with AI agents](#use-with-ai-agents-mcp)).
+- `--no-plugins` starts without any plugins; `--plugins <folder>` also loads the plugins in a folder for this run; `--plugin-check <file.wasm>` checks a plugin and prints a report; `--plugin-run <file.wasm> --plugin-params '{"height": 12}'` uses a plugin for one run without installing it (see [Plugins](#plugins)).
 - `HYBRIDSLICER_TITLEBAR=system` (or `=app`) chooses who draws the title bar for one run, whatever the setting says.
 - `--screenshot file.png` saves a picture of the window; with `--tool`, `--tab`, `--window`, `--scheme`, `--demo-paint` and `--demo-mixes` it can open the tool, tab or window you want, which is how the pictures in this manual were made.

@@ -1,0 +1,228 @@
+//! What a HybridSlicer plugin needs (see `docs/plugins.md`): the exports the host calls
+//! (`hs_abi_version`, `hs_manifest`, `hs_alloc`, `hs_run`), the manifest in its `hs_manifest`
+//! section, and easy access to the values the print gives the plugin.
+//!
+//! A G-code plugin is one function and one macro:
+//!
+//! ```ignore
+//! use hybridslicer_plugin::{gcode_plugin, GcodeLayer, Params};
+//!
+//! gcode_plugin!(manifest = "../manifest.json", run = run);
+//!
+//! fn run(layer: &GcodeLayer, gcode: &str, p: &Params) -> Result<String, String> {
+//!     Ok(gcode.to_owned())
+//! }
+//! ```
+//!
+//! Build it with `cargo build --release --target wasm32-unknown-unknown`. The plugin may use
+//! `std`, but nothing that reaches for files, the clock or the network: HybridSlicer gives a
+//! plugin none of them, and a module that imports them is refused.
+
+pub use serde_json::{self, json, Map, Value};
+
+/// The values the print gave the plugin, checked against its manifest, and `_context`: what
+/// the host is asking for.
+pub struct Params(Map<String, Value>);
+
+impl Params {
+    pub fn from_json(bytes: &[u8]) -> Result<Params, String> {
+        match serde_json::from_slice(bytes) {
+            Ok(Value::Object(m)) => Ok(Params(m)),
+            _ => Err("the values aren't a JSON object".into()),
+        }
+    }
+
+    pub fn get(&self, name: &str) -> Option<&Value> {
+        self.0.get(name)
+    }
+
+    pub fn number(&self, name: &str) -> Result<f64, String> {
+        self.0.get(name).and_then(Value::as_f64).ok_or_else(|| format!("no number {name}"))
+    }
+
+    pub fn int(&self, name: &str) -> Result<i64, String> {
+        self.number(name).map(|v| v.round() as i64)
+    }
+
+    pub fn flag(&self, name: &str) -> Result<bool, String> {
+        self.0.get(name).and_then(Value::as_bool).ok_or_else(|| format!("no yes/no value {name}"))
+    }
+
+    /// A `choice`, `string` or `color` value.
+    pub fn text(&self, name: &str) -> Result<&str, String> {
+        self.0.get(name).and_then(Value::as_str).ok_or_else(|| format!("no text {name}"))
+    }
+
+    pub fn choice(&self, name: &str) -> Result<&str, String> {
+        self.text(name)
+    }
+
+    /// What the host is asking for (`kind`, `mode`, `block`, `layer`, ...).
+    pub fn context(&self) -> &Value {
+        self.0.get("_context").unwrap_or(&Value::Null)
+    }
+}
+
+/// Which part of the file a G-code plugin was handed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Block {
+    /// Everything before the first layer: the header and the start G-code.
+    Start,
+    /// One layer.
+    Layer,
+    /// The end G-code.
+    End,
+    /// The whole file (a plugin in `whole` mode).
+    Whole,
+}
+
+/// The layer a G-code plugin was handed, in millimetres.
+#[derive(Clone, Copy, Debug)]
+pub struct GcodeLayer {
+    pub block: Block,
+    /// From 0; 0 for the start, end and whole blocks.
+    pub index: usize,
+    /// How many layers the print has.
+    pub count: usize,
+    /// The height of the top of this layer.
+    pub z: f64,
+    pub height: f64,
+    /// The `z` of the layer below; 0 for the first layer.
+    pub prev_z: f64,
+}
+
+impl GcodeLayer {
+    pub fn from_context(c: &Value) -> GcodeLayer {
+        let block = match c.get("block").and_then(Value::as_str) {
+            Some("start") => Block::Start,
+            Some("end") => Block::End,
+            Some("whole") => Block::Whole,
+            _ => Block::Layer,
+        };
+        let l = c.get("layer").unwrap_or(&Value::Null);
+        let n = |k: &str| l.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+        GcodeLayer { block, index: n("index") as usize, count: n("count") as usize, z: n("z"), height: n("height"), prev_z: n("prev_z") }
+    }
+
+    /// Whether this is the first layer whose top is at or above `height`.
+    pub fn first_at_or_above(&self, height: f64) -> bool {
+        self.block == Block::Layer && self.z >= height - 1e-6 && self.prev_z < height - 1e-6
+    }
+}
+
+/// The plumbing the macros expand to. Not for plugins to call.
+#[doc(hidden)]
+pub mod rt {
+    /// A block the host writes into. Never freed: each call gets a fresh instance.
+    pub fn alloc(size: i32) -> i32 {
+        let mut v: Vec<u8> = Vec::with_capacity(size.max(1) as usize);
+        let p = v.as_mut_ptr();
+        std::mem::forget(v);
+        p as usize as i32
+    }
+
+    /// # Safety
+    /// `ptr` and `len` must be a block the host wrote, as `hs_run` hands them over.
+    pub unsafe fn bytes<'a>(ptr: i32, len: i32) -> &'a [u8] {
+        if len <= 0 {
+            return &[];
+        }
+        std::slice::from_raw_parts(ptr as usize as *const u8, len as usize)
+    }
+
+    /// `(len << 32) | ptr` of an answer, which stays in memory for the host to read.
+    pub fn answer(bytes: Vec<u8>) -> i64 {
+        let b = bytes.into_boxed_slice();
+        let (ptr, len) = (b.as_ptr() as usize as i64, b.len() as i64);
+        std::mem::forget(b);
+        (len << 32) | ptr
+    }
+
+    pub fn answer_static(bytes: &'static [u8]) -> i64 {
+        ((bytes.len() as i64) << 32) | bytes.as_ptr() as usize as i64
+    }
+
+    /// Error codes the host shows as "it stopped with error code ...".
+    pub const BAD_VALUES: i64 = -1;
+    pub const NOT_TEXT: i64 = -2;
+    pub const FAILED: i64 = -3;
+
+    pub fn run_gcode(input: i32, input_len: i32, params: i32, params_len: i32, run: fn(&super::GcodeLayer, &str, &super::Params) -> Result<String, String>) -> i64 {
+        let p = match super::Params::from_json(unsafe { bytes(params, params_len) }) {
+            Ok(p) => p,
+            Err(_) => return BAD_VALUES,
+        };
+        let Ok(text) = std::str::from_utf8(unsafe { bytes(input, input_len) }) else { return NOT_TEXT };
+        let layer = super::GcodeLayer::from_context(p.context());
+        match run(&layer, text, &p) {
+            Ok(out) => answer(out.into_bytes()),
+            Err(_) => FAILED,
+        }
+    }
+}
+
+/// Makes a G-code plugin: `manifest` is the path of its manifest JSON (as `include_bytes!`
+/// takes it, relative to the file the macro is in), `run` its function.
+#[macro_export]
+macro_rules! gcode_plugin {
+    (manifest = $path:literal, run = $run:path) => {
+        $crate::plugin_exports!($path);
+
+        #[no_mangle]
+        pub extern "C" fn hs_run(input: i32, input_len: i32, params: i32, params_len: i32) -> i64 {
+            $crate::rt::run_gcode(input, input_len, params, params_len, $run)
+        }
+    };
+}
+
+/// The exports every plugin has: its manifest (as a section the host reads without running
+/// anything, and as `hs_manifest`), `hs_abi_version` and `hs_alloc`.
+#[macro_export]
+macro_rules! plugin_exports {
+    ($path:literal) => {
+        #[cfg_attr(target_arch = "wasm32", link_section = "hs_manifest")]
+        #[used]
+        static HS_MANIFEST: [u8; include_bytes!($path).len()] = *include_bytes!($path);
+
+        #[no_mangle]
+        pub extern "C" fn hs_abi_version() -> i32 {
+            1
+        }
+
+        #[no_mangle]
+        pub extern "C" fn hs_manifest() -> i64 {
+            $crate::rt::answer_static(&HS_MANIFEST)
+        }
+
+        #[no_mangle]
+        pub extern "C" fn hs_alloc(size: i32) -> i32 {
+            $crate::rt::alloc(size)
+        }
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layers_read_from_the_context() {
+        let c = json!({"block": "layer", "layer": {"index": 3, "count": 10, "z": 1.0, "height": 0.2, "prev_z": 0.8}});
+        let l = GcodeLayer::from_context(&c);
+        assert_eq!((l.block, l.index, l.count), (Block::Layer, 3, 10));
+        assert!(l.first_at_or_above(0.9));
+        assert!(l.first_at_or_above(1.0));
+        assert!(!l.first_at_or_above(0.8));
+        assert!(!GcodeLayer::from_context(&json!({"block": "start", "layer": null})).first_at_or_above(0.0));
+    }
+
+    #[test]
+    fn values_read_by_type() {
+        let p = Params::from_json(br#"{"h": 2.5, "n": 2.6, "on": true, "cmd": "M600"}"#).unwrap();
+        assert_eq!(p.number("h").unwrap(), 2.5);
+        assert_eq!(p.int("n").unwrap(), 3);
+        assert!(p.flag("on").unwrap());
+        assert_eq!(p.choice("cmd").unwrap(), "M600");
+        assert!(p.number("cmd").is_err());
+    }
+}

@@ -1,0 +1,270 @@
+# Plugins: the WebAssembly plugin interface (ABI 1)
+
+A HybridSlicer plugin is one `.wasm` file: a small WebAssembly program with a manifest inside
+it. The same file works on Linux, Windows and macOS. HybridSlicer runs it in a sandbox, so a
+plugin can't read or change files, use the network, see the clock or reach the rest of the
+program. It gets what HybridSlicer hands it and gives back an answer.
+
+PhotoCraft and VectorCraft, the other Craft apps, use the same model (wasmi, a JSON manifest,
+values checked by the host, cards the host draws). This page is HybridSlicer's own contract.
+
+## What works today, and what is coming
+
+| Kind | What it does | State |
+|---|---|---|
+| `gcode` | Changes the finished G-code of a filament print | **works** |
+| `fdm-layers` | Changes each layer's paths before the G-code is written | planned |
+| `resin-layers` | Changes each resin layer's exposure and lift | planned |
+| `generator` | Makes a model from its values | planned |
+| `mesh-tool` | Changes the selected model | planned |
+| `exporter` | Writes the print in a file format of its own | planned |
+| `ui` | Only adds cards, menu items or toolbar buttons | planned |
+
+Cards in the print settings drawn from a plugin's values (`contributes.cards` with `params`)
+**work**. Dynamic cards, menu items, toolbar buttons and commands are read and checked in the
+manifest already, and arrive with the `ui` kind.
+
+## Using plugins
+
+- **Plugins › Install plugin…** picks a `.wasm` file, or drop the file on the window. A plugin
+  that asks for permissions shows what it may do first and is installed only when you agree.
+- **Plugins › Manage plugins…** lists what is installed, removes a plugin, and lists files that
+  didn't load with the reason.
+- **Plugins › Reload plugins** reads the plugins folder again.
+- Installed plugins live in the `plugins` folder of the settings folder (`HYBRIDSLICER_CONFIG`
+  moves it). Removing a plugin deletes its file and the values it kept.
+- A plugin's values and whether a print uses it are part of the print settings (the process
+  preset), so saving a preset or a project keeps them. A print that uses a plugin that isn't
+  installed slices without it and says so under WORTH CHECKING.
+- Changing a plugin's values, or installing another version of it, makes the last slice out of
+  date.
+
+Command line:
+
+| Option | What it does |
+|---|---|
+| `--no-plugins` | Start without any plugins (also `HYBRIDSLICER_NO_PLUGINS=1`) |
+| `--plugins <dir>` | Also load the plugins in this folder, for this run only |
+| `--plugin-check <file.wasm>` | No window: check a plugin and print a JSON report; exit code 0 when it loads |
+| `--plugin-run <file.wasm>` | Use this plugin for this run without installing it, turned on for the print |
+| `--plugin-params <json>` | The values for `--plugin-run`, like `'{"height": 12}'` |
+
+For example, to slice a model with a plugin and save the G-code:
+
+```sh
+hybridslicer --plugin-run pause_at_height.wasm --plugin-params '{"height": 12}' model.stl --export out.gcode
+```
+
+## The sandbox
+
+The host is [wasmi](https://github.com/wasmi-labs/wasmi) (MIT OR Apache-2.0), a WebAssembly
+interpreter written in Rust. Each call gets a fresh instance: nothing survives from one call
+to the next except what a plugin with the `settings` permission stores.
+
+| Limit | Default | When it is crossed |
+|---|---|---|
+| Imports | none at `api: 1`; at `api: 2` only the host imports below, each needing its permission | refused when installed, naming the import |
+| File size | 32 MiB | refused |
+| Memory | 512 MiB per instance | `memory.grow` returns -1 |
+| Instructions | 50 million per call + 4,000 per input byte; a whole-file G-code run 10 billion + 4,000 per byte | the call fails: "it ran out of its instruction budget" |
+| Time | 60 s per call, 300 s for a whole-file run (checked every 20 million instructions) | the call fails |
+| Answer | 256 MiB | the call fails |
+| WebAssembly features | the standard ones and bulk memory, reference types, tail calls; no SIMD, no 64-bit memory, no threads | refused |
+
+A failed call (a trap, a spent budget, an answer outside the plugin's memory, a negative return
+code) stops the slice with an error that names the plugin. The slice never quietly goes on
+without it. The Cancel button stops a running plugin.
+
+## ABI 1
+
+A plugin is a core WebAssembly module (`wasm32-unknown-unknown`). Integers are `i32` unless
+noted; pointers are offsets in the plugin's memory.
+
+| Export | Signature | Meaning |
+|---|---|---|
+| `memory` | memory | The plugin's memory. |
+| `hs_alloc` | `(size) -> ptr` | A block of `size` bytes the host may write, or 0 when there is no room. Never freed: the instance is thrown away after the call. |
+| `hs_run` | `(input, input_len, params, params_len) -> i64` | Does the work. Returns `(len << 32) \| ptr` of the answer, or a negative error code. |
+| `hs_event` | `(event, event_len) -> i64` | Only for plugins with dynamic cards, menu items or buttons (planned). |
+| `hs_abi_version` | `() -> i32` | Returns `1`. Needed only without an `hs_manifest` section. |
+| `hs_manifest` | `() -> i64` | `(len << 32) \| ptr` of the manifest JSON. Needed only without an `hs_manifest` section. |
+
+The manifest should be in a custom section named `hs_manifest`, holding the manifest JSON with
+`"abi": 1`. The host then reads it without running any of the plugin's code. A module without
+the section is started once with a small budget to call `hs_abi_version` and `hs_manifest`.
+
+`params` is always UTF-8 JSON: the plugin's values, checked against its manifest, plus
+`_context`, which says what the host is asking for. The `input` depends on the kind.
+
+### Host imports (`api: 2`)
+
+A plugin whose manifest says `"api": 2` may import these from module `env`, each with the
+permission named:
+
+| Import | Signature | Permission | Meaning |
+|---|---|---|---|
+| `hs_progress` | `(done: i64, total: i64)` | `progress` | How far it is. |
+| `hs_cancelled` | `() -> i32` | `progress` | 1 once the person cancelled or the time ran out. |
+| `hs_log` | `(level, ptr, len) -> i32` | `progress` | Writes a line to the log (0 error, 1 warning, 2 info, 3 debug); at most 200 lines a call. |
+| `hs_settings_get` | `(key, key_len, out, out_cap) -> i32` | `settings` | The stored value's length (copied to `out` when it fits), or -1 when there is none. |
+| `hs_settings_set` | `(key, key_len, value, value_len) -> i32` | `settings` | Stores a value (key at most 256 bytes, value at most 1 MiB). 0 when stored. |
+| `hs_settings_delete` | `(key, key_len) -> i32` | `settings` | Forgets a value. |
+
+Any other import, WASI included, is refused when the plugin is installed.
+
+## The manifest
+
+```json
+{
+  "abi": 1,
+  "api": 1,
+  "id": "org.example.pause-at-height",
+  "name": "Pause at height",
+  "version": "1.0.0",
+  "author": "Example",
+  "description": "Stops the print at a height so you can swap filament or drop in a magnet.",
+  "hybridslicer": ">=0.33.0",
+  "kind": "gcode",
+  "mode": "layers",
+  "params": {
+    "height": {"type": "number", "min": 0, "max": 1000, "default": 10, "unit": "mm", "label": "Pause height", "tip": "The first layer at or above this height starts with the pause."},
+    "command": {"type": "choice", "options": ["M600", "M0", "M601"], "default": "M600", "label": "Pause command"}
+  },
+  "contributes": {
+    "cards": [{"id": "main", "title": "PAUSE AT HEIGHT", "where": "settings", "printer": "fdm", "params": ["height", "command"]}]
+  },
+  "permissions": [],
+  "commandAllowlist": [],
+  "translations": {"de": {"Pause height": "Pausenhöhe"}}
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `abi` | `1`. |
+| `api` | `1` (no imports) or `2` (the host imports). |
+| `id` | 1 to 64 characters from `A-Z a-z 0-9 . _ -`; reverse-DNS is best. Installing another file with the same id replaces it. |
+| `name` | The name people see, 1 to 64 characters, no invisible or control characters. |
+| `version` | Any text up to 32 characters. Raise it with every change. |
+| `author`, `description` | Shown in Manage plugins and the install question. |
+| `hybridslicer` | Optional: the versions it works with, like `>=0.33.0` or `>=0.33, <0.40`. |
+| `kind` | See the table at the top. |
+| `mode` | For `gcode`: `layers` (default) or `whole`. |
+| `params` | The values it takes, in the order the rows show. |
+| `contributes` | Cards, menu items and toolbar buttons. |
+| `permissions` | What it may do beyond its own work: `progress`, `settings`, `commands`, `ui.card`, `ui.menu`, `ui.toolbar`. |
+| `commandAllowlist` | The app commands it may run (needs `commands`): `setting.set`, `plugin.params.set`, `object.add`, `object.select`, `plate.arrange`, `slice.start`, `toast`, `ui.open`. |
+| `extensions` | For `exporter`: the file name endings it writes, without the dot. |
+| `translations` | Its own text in `de`, `fr` and `es`, keyed by the English text. |
+
+### Params
+
+Each param has a `type`: `number`, `int`, `bool`, `choice` (with `options`), `string` (optional
+`maxLength`) or `color` (`#rrggbb`). Optional fields are `default`, `min`, `max`, `unit`, `label`,
+`tip` and `advanced` (shown only with Advanced on). A param name is letters, digits and
+underscores, and doesn't start with `_`.
+
+Before every call the host checks the values:
+- a missing value takes its default;
+- numbers are brought within `min`..`max`, and `int` values are rounded;
+- a wrong type or an unknown choice stops the slice with an error;
+- values the manifest doesn't list are left out.
+
+### Cards
+
+`contributes.cards` entries:
+
+| Field | Meaning |
+|---|---|
+| `id` | 1 to 64 characters, as for the plugin id. |
+| `title` | The heading, in capitals like the app's own (`PAUSE AT HEIGHT`). |
+| `where` | `settings`: the Plugins tab of the print settings, which shows when any plugin has a card. Planned: `object`, the right panel while preparing; `results`, the right panel with the sliced result. |
+| `printer` | `fdm`, `resin` or `both`. |
+| `params` | The params it shows as rows. They look and behave like the built-in settings: search, Advanced, and back to the preset's value. |
+| `dynamic` | Its items come from `hs_event` (planned; needs `ui.card`). |
+
+A plugin that runs while slicing gets a **Use** switch at the top of its card. It is off until
+the person turns it on.
+
+## Kind `gcode`
+
+The host runs it after the G-code is written, before the file is saved or sent. The preview
+and the print time come from the slicer, not from the changed file.
+
+**`layers` mode** (the default) cuts the file into blocks, and the blocks run side by side:
+- the **start** block: the header and the start G-code;
+- one block per **layer**, each beginning with the writer's `;LAYER_CHANGE`;
+- the **end** block: from `M73 P100 R0` on, with the end G-code.
+
+The answers are put back together in order. Each call gets the block's text as `input` and
+this `_context`:
+
+```json
+{"kind": "gcode", "mode": "layers", "block": "layer",
+ "layer": {"index": 41, "count": 250, "z": 8.4, "height": 0.2, "prev_z": 8.2}}
+```
+
+For the start and end blocks, `block` is `"start"` or `"end"` and `layer` is `null`.
+
+**`whole` mode** gets the whole file in one call (`"block": "whole"`), with the larger budget.
+Use it only when a change needs to see more than one layer at a time.
+
+The answer is the new text, UTF-8. A plugin that hands its input back unchanged leaves the file
+exactly as it was.
+
+## Writing a plugin in Rust
+
+`plugins/sdk` is the `hybridslicer-plugin` crate. It writes the exports and the manifest
+section for you. `plugins/examples/pause-at-height` is a complete plugin:
+
+```rust
+//! Pause at height: puts a pause command in front of the first layer at or above a height.
+use hybridslicer_plugin::{gcode_plugin, GcodeLayer, Params};
+
+gcode_plugin!(manifest = "../manifest.json", run = run);
+
+fn run(layer: &GcodeLayer, gcode: &str, p: &Params) -> Result<String, String> {
+    let height = p.number("height")?;
+    if layer.first_at_or_above(height) {
+        let command = p.choice("command")?;
+        return Ok(format!("; Pause at {height:.2} mm (Pause at height plugin)\n{command}\n{gcode}"));
+    }
+    Ok(gcode.to_owned())
+}
+```
+
+Build and check it:
+
+```sh
+rustup target add wasm32-unknown-unknown
+cd plugins/examples/pause-at-height
+cargo build --release --target wasm32-unknown-unknown
+hybridslicer --plugin-check target/wasm32-unknown-unknown/release/pause_at_height.wasm
+```
+
+When a cargo or rustc other than rustup's comes first on the PATH (a system package), the build
+says it can't find `core` for the target. Then name rustup's compiler:
+`RUSTC=~/.rustup/toolchains/<toolchain>/bin/rustc cargo build ...`, for the toolchain the target
+was added to.
+
+The example's `build.sh` builds it and copies it to `tests/fixtures/plugins`, where a slicer
+test checks that it pauses once, at the right layer, and changes nothing else.
+
+`std` is fine on `wasm32-unknown-unknown` as long as the plugin never reaches for files, the
+clock or the network. Any language that builds a core WebAssembly module works (C, Zig,
+AssemblyScript, WebAssembly text), as long as it exports what ABI 1 asks for.
+
+`run` returning `Err` makes `hs_run` return -3, and the slice stops with "it stopped with error
+code -3". With `api: 2` and `progress`, write the reason to the log with `hs_log` first.
+
+## For the people working on HybridSlicer
+
+The host is `src/plugins/`:
+- `manifest.rs`: reading and checking manifests and values;
+- `sandbox.rs`: wasmi, the limits and the host imports;
+- `mod.rs`: loading, installing, removing, and choosing the plugins a print runs;
+- `hooks/`: where plugins step into the slicers;
+- `commands.rs`: what plugins may run.
+
+The window side is `src/app/plugins.rs` and the Plugins tab in `src/app/settings.rs`. Tests
+build their plugins from WebAssembly text (`plugins::testing`).

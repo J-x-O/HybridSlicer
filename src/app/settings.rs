@@ -184,6 +184,108 @@ fn subheading(ui: &mut egui::Ui, text: &str) {
     ui.label(RichText::new(crate::i18n::tr(text)).small().color(ui_faint()));
 }
 
+/// The cards installed plugins add to the print settings for this kind of printer.
+fn plugin_cards(set: &crate::plugins::PluginSet, resin: bool) -> Vec<(std::sync::Arc<crate::plugins::Plugin>, crate::plugins::manifest::Card)> {
+    use crate::plugins::manifest::Place;
+    let mut out = Vec::new();
+    for p in &set.plugins {
+        for c in &p.manifest.contributes.cards {
+            if c.place == Place::Settings && c.printer.shows(resin) && !c.dynamic {
+                out.push((std::sync::Arc::clone(p), c.clone()));
+            }
+        }
+    }
+    out
+}
+
+/// The Plugins tab: each card as a group of rows, with a switch for plugins that run while
+/// slicing. The values go into the print's process settings, so presets and projects keep them;
+/// an entry that is back to its plain state is dropped, so files stay as they were.
+fn plugin_tab(
+    ui: &mut egui::Ui,
+    r: &mut Rows,
+    cards: &[(std::sync::Arc<crate::plugins::Plugin>, crate::plugins::manifest::Card)],
+    uses: &mut std::collections::BTreeMap<String, crate::profiles::PluginUse>,
+    base: &std::collections::BTreeMap<String, crate::profiles::PluginUse>,
+) {
+    use crate::plugins::manifest::ParamType;
+    use serde_json::Value;
+    for (p, card) in cards {
+        let m = &p.manifest;
+        group(ui, r, m.tr(&card.title));
+        let id = m.id.clone();
+        let before = uses.get(&id).cloned().unwrap_or_default();
+        let b = base.get(&id).cloned().unwrap_or_default();
+        let mut u = before.clone();
+        if m.kind.runs_in_slice() {
+            let label = format!("{} {}", crate::i18n::tr("Use"), m.name);
+            r.flag(ui, &label, &m.description, &mut u.enabled, b.enabled, false);
+        }
+        for name in &card.params {
+            let Some(param) = m.params.get(name) else { continue };
+            let label = m.tr(param.shown_name(name)).to_string();
+            let tip = m.tr(&param.tip).to_string();
+            let value = u.params.get(name).and_then(|v| param.check(v)).unwrap_or_else(|| param.default_value());
+            let base_value = b.params.get(name).and_then(|v| param.check(v)).unwrap_or_else(|| param.default_value());
+            let lo = param.min.unwrap_or(-1e6) as f32;
+            let hi = param.max.unwrap_or(1e6) as f32;
+            let new = match param.kind {
+                ParamType::Number | ParamType::Int => {
+                    let shown = value.as_f64().unwrap_or(0.0) as f32;
+                    let mut v = shown;
+                    let decimals = if param.kind == ParamType::Int { 0 } else { 3 };
+                    r.num(ui, &label, &tip, &mut v, base_value.as_f64().unwrap_or(0.0) as f32, lo..=hi, &param.unit, decimals, param.advanced);
+                    // The row works in f32: an untouched value keeps its own digits, a changed one
+                    // is rounded to what the row shows.
+                    if v == shown { value.clone() } else { Value::from((v as f64 * 1000.0).round() / 1000.0) }
+                }
+                ParamType::Bool => {
+                    let mut v = value.as_bool().unwrap_or(false);
+                    r.flag(ui, &label, &tip, &mut v, base_value.as_bool().unwrap_or(false), param.advanced);
+                    Value::Bool(v)
+                }
+                ParamType::String | ParamType::Color => {
+                    let mut v = value.as_str().unwrap_or_default().to_string();
+                    r.text(ui, &label, &tip, &mut v, base_value.as_str().unwrap_or_default(), param.advanced);
+                    Value::String(v)
+                }
+                ParamType::Choice => {
+                    let mut v = value.as_str().unwrap_or_default().to_string();
+                    let base_v = base_value.as_str().unwrap_or_default();
+                    if r.visible(&label, param.advanced) {
+                        let mut reset = false;
+                        let changed = v != base_v;
+                        r.row(ui, &label, &tip, changed, &mut reset, |ui| {
+                            egui::ComboBox::from_id_salt(("plugin", &id, name)).selected_text(m.tr(&v)).width(128.0).show_ui(ui, |ui| {
+                                for o in &param.options {
+                                    ui.selectable_value(&mut v, o.clone(), m.tr(o));
+                                }
+                            });
+                        });
+                        if reset {
+                            v = base_v.to_string();
+                        }
+                    }
+                    Value::String(v)
+                }
+            };
+            // Only a value the person changed is stored; a wrong one (text too long) is not.
+            if new != value {
+                if let Some(v) = param.check(&new) {
+                    u.params.insert(name.clone(), v);
+                }
+            }
+        }
+        if u != before {
+            if u == crate::profiles::PluginUse::default() {
+                uses.remove(&id);
+            } else {
+                uses.insert(id, u);
+            }
+        }
+    }
+}
+
 fn same_json<T: Serialize>(a: &T, b: &T) -> bool {
     serde_json::to_string(a).ok() == serde_json::to_string(b).ok()
 }
@@ -200,11 +302,13 @@ impl App {
                 ui.checkbox(&mut self.advanced, crate::i18n::tr("Advanced"));
             });
         });
-        let tabs: &[&str] = if self.resin() {
-            &["Layers", "Light", "Supports", "Hollow"]
-        } else {
-            &["Quality", "Strength", "Speed", "Support", "Other"]
-        };
+        let mut tabs: Vec<&str> = if self.resin() { vec!["Layers", "Light", "Supports", "Hollow"] } else { vec!["Quality", "Strength", "Speed", "Support", "Other"] };
+        let built_in = tabs.len();
+        // Cards plugins add to the print settings get a tab of their own.
+        let cards = plugin_cards(&self.plugins, self.resin());
+        if !cards.is_empty() {
+            tabs.push("Plugins");
+        }
         self.settings_tab = self.settings_tab.min(tabs.len() - 1);
         ui.add_space(2.0);
         let accent = self.accent();
@@ -243,6 +347,10 @@ impl App {
                     fdm_tab(ui, &mut rows, tab, &mut self.fdm_process, &base);
                 }
             }
+        }
+        if !cards.is_empty() && (searching || self.settings_tab == built_in) {
+            let (uses, base) = if self.resin() { (&mut self.resin_process.plugins, &self.resin_process_base.plugins) } else { (&mut self.fdm_process.plugins, &self.fdm_process_base.plugins) };
+            plugin_tab(ui, &mut rows, &cards, uses, base);
         }
         if rows.shown == 0 {
             ui.add_space(8.0);

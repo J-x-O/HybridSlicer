@@ -975,3 +975,36 @@ Settings folder: {path}	Einstellungsordner: {path}	Dossier des réglages : {path
 HybridSlicer website	HybridSlicer-Website	Site web de HybridSlicer	Sitio web de HybridSlicer
 Source code on GitHub	Quellcode auf GitHub	Code source sur GitHub	Código fuente en GitHub
 By Jürgen Könnemann and contributors. MIT OR Apache-2.0.	Von Jürgen Könnemann und Mitwirkenden. MIT OR Apache-2.0.	Par Jürgen Könnemann et les contributeurs. MIT OR Apache-2.0.	Por Jürgen Könnemann y colaboradores. MIT OR Apache-2.0.
+Use	Verwenden	Utiliser	Usar
+Plugins	Plugins	Extensions	Complementos
+Manage plugins…	Plugins verwalten…	Gérer les extensions…	Gestionar complementos…
+Install plugin…	Plugin installieren…	Installer une extension…	Instalar complemento…
+Reload plugins	Plugins neu laden	Recharger les extensions	Recargar complementos
+{count} plugins loaded.	{count} Plugins geladen.	{count} extensions chargées.	{count} complementos cargados.
+Plugins are turned off for this run.	Plugins sind bei diesem Start ausgeschaltet.	Les extensions sont désactivées pour cette session.	Los complementos están desactivados en esta sesión.
+Installed the plugin {name}.	Das Plugin {name} ist installiert.	L'extension {name} est installée.	El complemento {name} está instalado.
+No plugins are installed. A plugin is a .wasm file: install it here, or drop it on the window.	Es sind keine Plugins installiert. Ein Plugin ist eine .wasm-Datei: Installiere es hier oder zieh es auf das Fenster.	Aucune extension n'est installée. Une extension est un fichier .wasm : installez-la ici ou déposez-la sur la fenêtre.	No hay complementos instalados. Un complemento es un archivo .wasm: instálalo aquí o suéltalo sobre la ventana.
+DIDN'T LOAD	NICHT GELADEN	NON CHARGÉES	NO SE CARGARON
+Plugins folder:	Plugin-Ordner:	Dossier des extensions :	Carpeta de complementos:
+Removed the plugin.	Das Plugin ist entfernt.	L'extension est retirée.	El complemento se ha quitado.
+Install plugin?	Plugin installieren?	Installer l'extension ?	¿Instalar el complemento?
+Install	Installieren	Installer	Instalar
+By	Von	Par	Por
+It replaces the installed version {version}.	Es ersetzt die installierte Version {version}.	Elle remplace la version installée {version}.	Sustituye a la versión instalada {version}.
+This plugin may:	Dieses Plugin darf:	Cette extension peut :	Este complemento puede:
+Plugins can't read or change your files or use the network.	Plugins können deine Dateien weder lesen noch ändern und das Netzwerk nicht nutzen.	Les extensions ne peuvent ni lire ni modifier vos fichiers, ni utiliser le réseau.	Los complementos no pueden leer ni cambiar tus archivos ni usar la red.
+Show how far it is and write notes to the log	Den Fortschritt zeigen und Notizen ins Protokoll schreiben	Afficher son avancement et écrire des notes dans le journal	Mostrar su avance y escribir notas en el registro
+Keep values of its own between sessions	Eigene Werte zwischen den Sitzungen behalten	Garder ses propres valeurs d'une session à l'autre	Guardar valores propios entre sesiones
+Run these commands in HybridSlicer:	Diese Befehle in HybridSlicer ausführen:	Exécuter ces commandes dans HybridSlicer :	Ejecutar estos comandos en HybridSlicer:
+Add a card that it fills in itself	Eine Karte hinzufügen, die es selbst füllt	Ajouter une carte qu'elle remplit elle-même	Añadir una tarjeta que rellena él mismo
+Add menu items	Menüeinträge hinzufügen	Ajouter des éléments de menu	Añadir elementos de menú
+Add toolbar buttons	Knöpfe in der Werkzeugleiste hinzufügen	Ajouter des boutons à la barre d'outils	Añadir botones a la barra de herramientas
+Something unknown	Etwas Unbekanntes	Quelque chose d'inconnu	Algo desconocido
+G-code post-processor	G-Code-Nachbearbeitung	Post-traitement du G-code	Posprocesado de G-code
+Filament layer modifier	Schichten ändern (Filament)	Modification des couches (filament)	Modificador de capas (filamento)
+Resin layer modifier	Schichten ändern (Harz)	Modification des couches (résine)	Modificador de capas (resina)
+Model generator	Modell erzeugen	Générateur de modèle	Generador de modelos
+Model tool	Modellwerkzeug	Outil de modèle	Herramienta de modelo
+File format	Dateiformat	Format de fichier	Formato de archivo
+Window extension	Fenstererweiterung	Extension de fenêtre	Extensión de ventana
+Running plugins	Plugins laufen	Exécution des extensions	Ejecutando complementos

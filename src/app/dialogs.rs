@@ -19,6 +19,7 @@ pub enum Pick {
     ImportProfiles,
     LibraryFolder,
     AddSvg,
+    InstallPlugin,
 }
 
 /// The files a dialog's answer names. A Save dialog answers with the one name the person typed
@@ -75,6 +76,7 @@ impl App {
             Pick::AddModels => self.import_files(paths),
             Pick::ImportProfiles => self.import_profiles_from(ctx, &paths),
             Pick::LibraryFolder => self.library_folder_from(ctx, &paths[0]),
+            Pick::InstallPlugin => self.install_plugins_from(ctx, &paths),
             one => {
                 let path = paths.swap_remove(0);
                 match one {
@@ -90,7 +92,7 @@ impl App {
                     Pick::SaveProject => self.save_project_to(ctx, with_extension(path, crate::project::EXTENSION)),
                     Pick::OpenProject => self.load_project_from(ctx, path),
                     Pick::AddSvg => self.add_svg_from(path),
-                    Pick::AddModels | Pick::ImportProfiles | Pick::LibraryFolder => unreachable!("handled above"),
+                    Pick::AddModels | Pick::ImportProfiles | Pick::LibraryFolder | Pick::InstallPlugin => unreachable!("handled above"),
                 }
             }
         }

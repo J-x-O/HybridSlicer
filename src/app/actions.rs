@@ -893,6 +893,9 @@ impl App {
         } else if let Ok(t) = serde_json::to_string(&(&self.fdm_printer, &self.fdm_process, &self.filaments)) {
             h = hash_text(&t, h);
         }
+        // The plugin files too, so a changed plugin makes the last slice out of date.
+        let uses = if self.resin() { &self.resin_process.plugins } else { &self.fdm_process.plugins };
+        h = hash_text(&crate::plugins::fingerprint(&self.plugins, uses), h);
         h
     }
 
@@ -933,6 +936,13 @@ impl App {
             layer_actions: self.plate().layer_actions.clone(),
             thumbnails: Vec::new(),
         };
+        let (steps, plugin_notes) = match crate::plugins::steps(&self.plugins, &self.fdm_process.plugins, &[crate::plugins::manifest::Kind::Gcode]) {
+            Ok(s) => s,
+            Err(e) => {
+                self.toasts.push(Toast { text: e, kind: ToastKind::Bad, until: f64::MAX });
+                return;
+            }
+        };
         let fingerprint = self.current_fingerprint();
         let tint = self.filaments[0].color;
         self.spawn_job("Slicing", move |progress| {
@@ -971,7 +981,8 @@ impl App {
                     fdm::thumbnails::Thumbnail { width, height, format: s.format, rgb }
                 })
                 .collect();
-            let res = fdm::slice(&job, progress)?;
+            let mut res = fdm::slice_with(&job, &steps, progress)?;
+            res.warnings.extend(plugin_notes);
             Ok(JobOutcome::Fdm(Arc::new(res), fingerprint))
         });
     }
@@ -1309,6 +1320,10 @@ impl App {
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
         if dropped.is_empty() {
             return;
+        }
+        let (plugins, dropped): (Vec<PathBuf>, Vec<PathBuf>) = dropped.into_iter().partition(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("wasm")));
+        if !plugins.is_empty() {
+            self.install_plugins_from(ctx, &plugins);
         }
         let (projects, models): (Vec<PathBuf>, Vec<PathBuf>) = dropped.into_iter().partition(|p| crate::project::is_project(p));
         if let Some(p) = projects.into_iter().next() {

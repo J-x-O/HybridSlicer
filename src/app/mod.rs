@@ -16,6 +16,7 @@ pub mod placement;
 mod mixes;
 mod panels;
 mod patterns;
+mod plugins;
 mod preview;
 mod settings;
 pub mod theme;
@@ -384,6 +385,12 @@ pub struct App {
     /// The range dialog of a calibration print, while it is open.
     pub cal_setup: Option<crate::shapes::CalSetup>,
     pub library: library::LibraryPicker,
+    /// The installed plugins (`crate::plugins`).
+    pub plugins: crate::plugins::PluginSet,
+    /// The Manage plugins window is open.
+    pub show_plugins: bool,
+    /// Plugins waiting for the person to agree to their permissions before they are installed.
+    pub pending_installs: Vec<plugins::PendingInstall>,
     /// Help › About was asked for, or is open.
     pub show_about: bool,
     pub about: about::About,
@@ -425,6 +432,9 @@ pub struct App {
 #[derive(Default, Clone)]
 pub struct StartOptions {
     pub screenshot: Option<PathBuf>,
+    /// A plugin to use for this run without installing it (`--plugin-run`), and its values.
+    pub plugin_run: Option<PathBuf>,
+    pub plugin_params: serde_json::Map<String, serde_json::Value>,
     pub resin: bool,
     pub slice: bool,
     pub auto_supports: bool,
@@ -584,6 +594,9 @@ impl App {
             show_library: false,
             cal_setup: None,
             library: Default::default(),
+            plugins: crate::plugins::PluginSet::installed(),
+            show_plugins: false,
+            pending_installs: Vec::new(),
             show_about: false,
             about: Default::default(),
             updates: updates::Updates::default(),
@@ -664,6 +677,24 @@ impl App {
             }
         }
         app.apply_picture_options(&opts);
+        if let Some(file) = &opts.plugin_run {
+            match crate::plugins::Plugin::from_file(file) {
+                Ok(p) => {
+                    let p = app.plugins.add_for_this_run(p);
+                    let u = crate::profiles::PluginUse { enabled: true, params: opts.plugin_params.clone() };
+                    let id = p.id().to_string();
+                    if opts.resin {
+                        app.resin_process.plugins.insert(id, u);
+                    } else {
+                        app.fdm_process.plugins.insert(id, u);
+                    }
+                }
+                Err(e) => {
+                    eprintln!("{}: {e}", file.display());
+                    std::process::exit(2);
+                }
+            }
+        }
         if opts.show_cut {
             let top = world_bounds_of(&app.plate().objects).map(|(_, b)| b.z).unwrap_or(10.0);
             app.section_z = Some(top * 0.5);
@@ -734,6 +765,7 @@ impl App {
             "lists" => self.show_lists = true,
             "library" => self.show_library = true,
             "about" => self.show_about = true,
+            "plugins" => self.show_plugins = true,
             "shortcuts" => self.show_shortcuts = true,
             "update" => self.updates.check_now(),
             // The prompt for a made-up newer release, for pictures of it.
@@ -1028,6 +1060,7 @@ impl eframe::App for App {
                 self.central(ui, frame);
             });
         self.windows(ui);
+        self.plugin_windows(ui);
         // Help › About, on its own dialog host like the updater's.
         self.about.show(ui, &mut self.show_about, &self.gpu_label);
         // The updater's dialogs, over the window. An update waits while a slice or an export runs.
