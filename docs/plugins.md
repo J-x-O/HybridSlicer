@@ -242,6 +242,14 @@ cargo build --release --target wasm32-unknown-unknown
 hybridslicer --plugin-check target/wasm32-unknown-unknown/release/pause_at_height.wasm
 ```
 
+When a cargo or rustc other than rustup's comes first on the PATH (a system package), the build
+says it can't find `core` for the target. Then name rustup's compiler:
+`RUSTC=~/.rustup/toolchains/<toolchain>/bin/rustc cargo build ...`, for the toolchain the target
+was added to.
+
+The example's `build.sh` builds it and copies it to `tests/fixtures/plugins`, where a slicer
+test checks that it pauses once, at the right layer, and changes nothing else.
+
 `std` is fine on `wasm32-unknown-unknown` as long as the plugin never reaches for files, the
 clock or the network. Any language that builds a core WebAssembly module works (C, Zig,
 AssemblyScript, WebAssembly text), as long as it exports what ABI 1 asks for.

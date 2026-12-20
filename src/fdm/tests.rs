@@ -2890,3 +2890,28 @@ fn gcode_plugins_see_every_layer_and_keep_the_file_otherwise() {
     // The plastic is the same: only comments were added.
     assert_eq!(replay(&marked.gcode).0, replay(&plain.gcode).0);
 }
+
+/// The Pause at height example plugin (`plugins/examples/pause-at-height`, built into
+/// `tests/fixtures/plugins` by its `build.sh`) puts exactly one pause in front of the first layer
+/// at or above the height, and leaves the rest of the file as it was.
+#[test]
+fn the_pause_at_height_plugin_pauses_once_at_the_right_layer() {
+    use crate::plugins::{Plugin, Step};
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/plugins/pause_at_height.wasm");
+    let plugin = std::sync::Arc::new(Plugin::from_file(&file).unwrap());
+    assert_eq!(plugin.id(), "org.example.pause-at-height");
+    let params = plugin.manifest.resolve(serde_json::json!({"height": 2.0}).as_object().unwrap()).unwrap();
+    let j = job(centered(make_box(Vec3::new(20.0, 20.0, 4.0))), FdmProcess::default());
+    let plain = slice(&j, &Progress::default()).unwrap();
+    let paused = slice_with(&j, &[Step { plugin, params }], &Progress::default()).unwrap();
+    let lines: Vec<&str> = paused.gcode.lines().collect();
+    let at: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| **l == "M600").map(|(i, _)| i).collect();
+    assert_eq!(at.len(), 1, "one pause");
+    assert_eq!(lines[at[0] + 1], ";LAYER_CHANGE");
+    let z: f64 = lines[at[0] + 2].strip_prefix(";Z:").unwrap().parse().unwrap();
+    assert!(z >= 2.0 && z < 2.0 + 0.3, "pauses at the first layer from 2 mm up, not at {z}");
+    let before: f64 = plain.gcode.lines().filter_map(|l| l.strip_prefix(";Z:")).map(|v| v.parse::<f64>().unwrap()).filter(|&v| v < z).fold(0.0, f64::max);
+    assert!(before < 2.0, "the layer below ends under 2 mm");
+    let without: Vec<&str> = lines.iter().enumerate().filter(|(i, _)| *i != at[0] && *i + 1 != at[0]).map(|(_, l)| *l).collect();
+    assert_eq!(without.join("\n") + "\n", plain.gcode, "nothing else changes");
+}
