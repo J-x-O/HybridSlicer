@@ -110,6 +110,52 @@ impl GcodeLayer {
     }
 }
 
+/// A model as triangles: points in mm and, per triangle, the numbers of its three points,
+/// counter-clockwise seen from outside.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Mesh {
+    pub vertices: Vec<[f32; 3]>,
+    pub triangles: Vec<[u32; 3]>,
+}
+
+impl Mesh {
+    /// Reads the host's `HSM1` form.
+    pub fn from_bytes(b: &[u8]) -> Result<Mesh, String> {
+        if b.len() < 12 || &b[0..4] != b"HSM1" {
+            return Err("not an HSM1 model".into());
+        }
+        let word = |at: usize| u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
+        let (nv, nt) = (word(4) as usize, word(8) as usize);
+        if b.len() != 12 + nv * 12 + nt * 12 {
+            return Err("the model's size doesn't match its counts".into());
+        }
+        let f = |at: usize| f32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
+        let vertices = (0..nv).map(|k| [f(12 + k * 12), f(16 + k * 12), f(20 + k * 12)]).collect();
+        let base = 12 + nv * 12;
+        let triangles = (0..nt).map(|k| [word(base + k * 12), word(base + k * 12 + 4), word(base + k * 12 + 8)]).collect();
+        Ok(Mesh { vertices, triangles })
+    }
+
+    /// The host's `HSM1` form.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(12 + (self.vertices.len() + self.triangles.len()) * 12);
+        out.extend_from_slice(b"HSM1");
+        out.extend_from_slice(&(self.vertices.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(self.triangles.len() as u32).to_le_bytes());
+        for v in &self.vertices {
+            for c in v {
+                out.extend_from_slice(&c.to_le_bytes());
+            }
+        }
+        for t in &self.triangles {
+            for i in t {
+                out.extend_from_slice(&i.to_le_bytes());
+            }
+        }
+        out
+    }
+}
+
 /// The plumbing the macros expand to. Not for plugins to call.
 #[doc(hidden)]
 pub mod rt {
@@ -167,6 +213,29 @@ pub mod rt {
         }
     }
 
+    pub fn run_generator(params: i32, params_len: i32, run: fn(&super::Params) -> Result<super::Mesh, String>) -> i64 {
+        let p = match super::Params::from_json(unsafe { bytes(params, params_len) }) {
+            Ok(p) => p,
+            Err(_) => return BAD_VALUES,
+        };
+        match run(&p) {
+            Ok(m) => answer(m.to_bytes()),
+            Err(_) => FAILED,
+        }
+    }
+
+    pub fn run_mesh_tool(input: i32, input_len: i32, params: i32, params_len: i32, run: fn(super::Mesh, &super::Params) -> Result<super::Mesh, String>) -> i64 {
+        let p = match super::Params::from_json(unsafe { bytes(params, params_len) }) {
+            Ok(p) => p,
+            Err(_) => return BAD_VALUES,
+        };
+        let Ok(m) = super::Mesh::from_bytes(unsafe { bytes(input, input_len) }) else { return NOT_TEXT };
+        match run(m, &p) {
+            Ok(m) => answer(m.to_bytes()),
+            Err(_) => FAILED,
+        }
+    }
+
     pub fn run_gcode(input: i32, input_len: i32, params: i32, params_len: i32, run: fn(&super::GcodeLayer, &str, &super::Params) -> Result<String, String>) -> i64 {
         let p = match super::Params::from_json(unsafe { bytes(params, params_len) }) {
             Ok(p) => p,
@@ -213,6 +282,33 @@ macro_rules! json_plugin {
         #[no_mangle]
         pub extern "C" fn hs_run(input: i32, input_len: i32, params: i32, params_len: i32) -> i64 {
             $crate::rt::run_json(input, input_len, params, params_len, $run)
+        }
+    };
+}
+
+/// Makes a plugin of kind `generator`: `run` gets the values and returns the model.
+#[macro_export]
+macro_rules! generator_plugin {
+    (manifest = $path:literal, run = $run:path) => {
+        $crate::plugin_exports!($path);
+
+        #[no_mangle]
+        pub extern "C" fn hs_run(_input: i32, _input_len: i32, params: i32, params_len: i32) -> i64 {
+            $crate::rt::run_generator(params, params_len, $run)
+        }
+    };
+}
+
+/// Makes a plugin of kind `mesh-tool`: `run` gets the selected model and the values, and
+/// returns the changed model.
+#[macro_export]
+macro_rules! mesh_tool_plugin {
+    (manifest = $path:literal, run = $run:path) => {
+        $crate::plugin_exports!($path);
+
+        #[no_mangle]
+        pub extern "C" fn hs_run(input: i32, input_len: i32, params: i32, params_len: i32) -> i64 {
+            $crate::rt::run_mesh_tool(input, input_len, params, params_len, $run)
         }
     };
 }
@@ -270,6 +366,13 @@ mod tests {
         assert!(l.first_at_or_above(1.0));
         assert!(!l.first_at_or_above(0.8));
         assert!(!GcodeLayer::from_context(&json!({"block": "start", "layer": null})).first_at_or_above(0.0));
+    }
+
+    #[test]
+    fn models_go_both_ways() {
+        let m = Mesh { vertices: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.5]], triangles: vec![[0, 1, 2]] };
+        assert_eq!(Mesh::from_bytes(&m.to_bytes()).unwrap(), m);
+        assert!(Mesh::from_bytes(b"HSM1").is_err());
     }
 
     #[test]

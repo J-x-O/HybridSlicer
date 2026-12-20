@@ -77,7 +77,8 @@ Options:
   --no-plugins              Start without any plugins (also HYBRIDSLICER_NO_PLUGINS=1)
   --plugins <dir>           Also load the plugins in this folder, for this run only
   --plugin-check <file>     No window: check a plugin file and print a report as JSON
-  --plugin-run <file>       Use this plugin for this run without installing it, turned on for the print
+  --plugin-run <file>       Use this plugin for this run without installing it, turned on for the print;
+                            a model generator adds its model, a mesh tool changes every model
     --plugin-params <json>    Its values, like '{\"height\": 10}'
   --mcp                     Run as an MCP server for AI agents (JSON-RPC on standard input and output, no window)
   --help                    Show this help

@@ -1,0 +1,18 @@
+{
+  "abi": 1,
+  "api": 1,
+  "id": "org.hybridslicer.examples.subdivide",
+  "name": "Subdivide",
+  "version": "1.0.0",
+  "author": "HybridSlicer",
+  "description": "Splits every triangle into four smaller ones without changing the shape, so painting and fuzzy skin have finer triangles to work with. An example of a plugin that changes a model.",
+  "kind": "mesh-tool",
+  "params": {
+    "times": {"type": "int", "min": 1, "max": 4, "default": 1, "label": "Times", "tip": "Each time makes four times as many triangles."}
+  },
+  "translations": {
+    "de": {"Subdivide": "Unterteilen", "Times": "Wie oft", "Each time makes four times as many triangles.": "Jedes Mal gibt es viermal so viele Dreiecke."},
+    "fr": {"Subdivide": "Subdiviser", "Times": "Nombre de fois", "Each time makes four times as many triangles.": "Chaque fois donne quatre fois plus de triangles."},
+    "es": {"Subdivide": "Subdividir", "Times": "Veces", "Each time makes four times as many triangles.": "Cada vez da cuatro veces más triángulos."}
+  }
+}

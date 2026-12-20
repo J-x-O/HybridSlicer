@@ -110,6 +110,7 @@ impl Plugin {
     }
 
     /// Whether it answers events (`hs_event`).
+    #[cfg(test)]
     pub fn has_events(&self) -> bool {
         self.module.exports().any(|e| e.name() == "hs_event")
     }
