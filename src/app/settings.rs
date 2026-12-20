@@ -633,6 +633,7 @@ impl App {
                 }
                 if let Some(f) = crate::resin::export::ResinFormat::from_extension(&self.resin_printer.format) {
                     self.resin_format = f;
+                    self.resin_plugin_format = None;
                 }
                 self.place_new_objects();
                 self.frame_all();

@@ -10,6 +10,10 @@ use wasmi::{Caller, Config, Engine, Extern, Linker, Memory, Module, Store, Store
 
 /// The most memory one instance may have.
 pub const MAX_MEMORY: usize = 512 * 1024 * 1024;
+/// The memory and the largest answer of a call that does a whole job (a whole file, an
+/// export). 2 GiB keeps every address a positive 32-bit number.
+pub const HEAVY_MEMORY: usize = 2048 * 1024 * 1024;
+pub const HEAVY_OUTPUT: usize = 1024 * 1024 * 1024;
 /// The largest plugin file.
 pub const MAX_MODULE: usize = 32 * 1024 * 1024;
 /// The largest answer a plugin may give.
@@ -22,17 +26,20 @@ const SLICE: u64 = 20_000_000;
 pub struct Budget {
     pub fuel: u64,
     pub time: Duration,
+    /// The most memory the plugin may grow to, and the largest answer it may give.
+    pub memory: usize,
+    pub output: usize,
 }
 
 impl Budget {
     /// For a call that is one step of something bigger (a layer, an event, a menu click).
     pub fn light(input_len: usize) -> Budget {
-        Budget { fuel: 50_000_000 + 4_000 * input_len as u64, time: Duration::from_secs(60) }
+        Budget { fuel: 50_000_000 + 4_000 * input_len as u64, time: Duration::from_secs(60), memory: MAX_MEMORY, output: MAX_OUTPUT }
     }
 
     /// For a call that does a whole job (a whole file, an export).
     pub fn heavy(input_len: usize) -> Budget {
-        Budget { fuel: 10_000_000_000 + 4_000 * input_len as u64, time: Duration::from_secs(300) }
+        Budget { fuel: 10_000_000_000 + 4_000 * input_len as u64, time: Duration::from_secs(300), memory: HEAVY_MEMORY, output: HEAVY_OUTPUT }
     }
 }
 
@@ -191,8 +198,8 @@ fn split(answer: i64) -> Result<(usize, usize), String> {
 }
 
 /// Copies `bytes` into the instance through its `hs_alloc`.
-fn put(store: &mut Store<HostState>, inst: &wasmi::Instance, mem: Memory, bytes: &[u8]) -> Result<i32, String> {
-    if bytes.len() > MAX_MEMORY / 2 {
+fn put(store: &mut Store<HostState>, inst: &wasmi::Instance, mem: Memory, bytes: &[u8], memory: usize) -> Result<i32, String> {
+    if bytes.len() > memory / 2 {
         return Err("its input is too large".into());
     }
     let alloc = inst.get_typed_func::<i32, i32>(&mut *store, "hs_alloc").map_err(|_| "it has no hs_alloc(i32) -> i32".to_string())?;
@@ -205,8 +212,8 @@ fn put(store: &mut Store<HostState>, inst: &wasmi::Instance, mem: Memory, bytes:
     Ok(ptr)
 }
 
-fn new_store(name: &str, settings: Option<PathBuf>, hooks: &Hooks, time: Duration) -> Store<HostState> {
-    let limits = StoreLimitsBuilder::new().memory_size(MAX_MEMORY).memories(1).instances(1).tables(4).table_elements(100_000).build();
+fn new_store(name: &str, settings: Option<PathBuf>, hooks: &Hooks, time: Duration, memory: usize) -> Store<HostState> {
+    let limits = StoreLimitsBuilder::new().memory_size(memory).memories(1).instances(1).tables(4).table_elements(100_000).build();
     let mut store = Store::new(engine(), HostState { limits, name: name.to_owned(), hooks: hooks.clone(), settings, started: Instant::now(), time, log_lines: 0 });
     store.limiter(|s| &mut s.limits);
     store
@@ -260,26 +267,26 @@ pub fn event(module: &Module, name: &str, settings: Option<PathBuf>, event: &[u8
 fn call(module: &Module, name: &str, settings: Option<PathBuf>, input: Option<&[u8]>, params: &[u8], budget: Budget, hooks: &Hooks) -> Result<Vec<u8>, String> {
     let wrap = |e: String| if e == "Cancelled" { e } else { format!("The plugin {name} failed: {e}.") };
     (|| {
-        let mut store = new_store(name, settings, hooks, budget.time);
+        let mut store = new_store(name, settings, hooks, budget.time, budget.memory);
         store.set_fuel(SLICE).map_err(|e| e.to_string())?;
         let inst = linker()?.instantiate_and_start(&mut store, module).map_err(|e| format!("it can't start: {e}"))?;
         let mem = inst.get_memory(&store, "memory").ok_or("it has no memory export")?;
         let answer = match input {
             Some(input) => {
-                let i = put(&mut store, &inst, mem, input)?;
-                let p = put(&mut store, &inst, mem, params)?;
+                let i = put(&mut store, &inst, mem, input, budget.memory)?;
+                let p = put(&mut store, &inst, mem, params, budget.memory)?;
                 let f = inst.get_typed_func::<(i32, i32, i32, i32), i64>(&store, "hs_run").map_err(|_| "it has no hs_run(i32, i32, i32, i32) -> i64".to_string())?;
                 drive(&mut store, &f, (i, input.len() as i32, p, params.len() as i32), budget)?
             }
             None => {
-                let p = put(&mut store, &inst, mem, params)?;
+                let p = put(&mut store, &inst, mem, params, budget.memory)?;
                 let f = inst.get_typed_func::<(i32, i32), i64>(&store, "hs_event").map_err(|_| "it has no hs_event(i32, i32) -> i64".to_string())?;
                 drive(&mut store, &f, (p, params.len() as i32), budget)?
             }
         };
         let (ptr, len) = split(answer)?;
-        if len > MAX_OUTPUT {
-            return Err(format!("its answer is larger than {} MiB", MAX_OUTPUT >> 20));
+        if len > budget.output {
+            return Err(format!("its answer is larger than {} MiB", budget.output >> 20));
         }
         let mut out = vec![0; len];
         mem.read(&store, ptr, &mut out).map_err(|_| "its answer lies outside its memory".to_string())?;
@@ -291,7 +298,7 @@ fn call(module: &Module, name: &str, settings: Option<PathBuf>, input: Option<&[
 /// Reads the manifest of a module that has no `hs_manifest` section, by calling its
 /// `hs_abi_version` and `hs_manifest` with a small budget.
 pub fn manifest_by_call(module: &Module) -> Result<Vec<u8>, String> {
-    let mut store = new_store("?", None, &Hooks::default(), Duration::from_secs(5));
+    let mut store = new_store("?", None, &Hooks::default(), Duration::from_secs(5), MAX_MEMORY);
     store.set_fuel(SLICE).map_err(|e| e.to_string())?;
     let inst = linker()?.instantiate_and_start(&mut store, module).map_err(|e| format!("The plugin can't start: {e}"))?;
     let abi = inst.get_typed_func::<(), i32>(&store, "hs_abi_version").map_err(|_| "The plugin has neither an hs_manifest section nor an hs_abi_version export.".to_string())?;

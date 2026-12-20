@@ -1060,7 +1060,26 @@ impl App {
     pub fn run_cli_export(&mut self, ctx: &egui::Context) {
         let Some(path) = self.export_to.take() else { return };
         let quit_after = self.screenshot.is_none();
-        if self.resin() {
+        if let Some(p) = crate::plugins::hooks::export::for_path(&self.plugins.plugins, &path, self.resin()).cloned() {
+            let bytes = if self.resin() {
+                match (self.resin_result.clone(), self.resin_job.clone()) {
+                    (Some(res), Some(job)) => {
+                        let thumb = project::render_thumbnail(&[job.solid.clone()], 400, 300, self.resin_mat.color);
+                        crate::plugins::hooks::export::resin(&p, &job, &res, Some(&thumb), &Progress::default())
+                    }
+                    _ => Err("Nothing was sliced, so nothing was saved.".to_string()),
+                }
+            } else {
+                match self.fdm_result.clone() {
+                    Some(res) => crate::plugins::hooks::export::fdm(&p, &res.gcode, &self.default_name(), &Default::default()),
+                    None => Err("Nothing was sliced, so nothing was saved.".to_string()),
+                }
+            };
+            if let Err(e) = bytes.and_then(|b| crate::save::write(&path, &b)) {
+                eprintln!("Couldn't save: {e}");
+                std::process::exit(1);
+            }
+        } else if self.resin() {
             let (Some(res), Some(job)) = (self.resin_result.clone(), self.resin_job.clone()) else {
                 eprintln!("Nothing was sliced, so nothing was saved.");
                 std::process::exit(1);
@@ -1122,8 +1141,13 @@ impl App {
         }
         let binary = self.fdm_printer.binary_gcode;
         let ext = if binary { "bgcode" } else { "gcode" };
-        let dialog = FileDialog::save()
-            .filter(if binary { "Binary G-code" } else { "G-code" }, &[ext])
+        let mut dialog = FileDialog::save().filter(if binary { "Binary G-code" } else { "G-code" }, &[ext]);
+        // Formats plugins write: picked by the ending of the name typed.
+        for p in self.plugins.plugins.iter().filter(|p| p.manifest.kind == crate::plugins::manifest::Kind::Exporter && p.manifest.printer == crate::plugins::manifest::Printer::Fdm) {
+            let exts: Vec<&str> = p.manifest.extensions.iter().map(String::as_str).collect();
+            dialog = dialog.filter(&p.manifest.name, &exts);
+        }
+        let dialog = dialog
             .file_name(format!("{}.{ext}", super::dialogs::file_stem(&self.fdm_result.as_ref().map(|r| r.file_name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| self.default_name()))))
             .title("Save printer instructions");
         self.dialogs.ask(dialog, Pick::SaveGcode);
@@ -1146,6 +1170,16 @@ impl App {
             self.toast(ctx, ToastKind::Info, crate::i18n::tr("Slice the plate first."));
             return;
         }
+        if let Some(p) = self.resin_plugin_format.as_ref().and_then(|id| self.plugins.get(id)) {
+            let ext = p.manifest.extensions[0].clone();
+            let dialog = FileDialog::save()
+                .filter(&p.manifest.name, &[ext.as_str()])
+                .file_name(format!("{}.{ext}", super::dialogs::file_stem(&self.default_name())))
+                .title("Save the print");
+            let id = p.id().to_owned();
+            self.dialogs.ask(dialog, Pick::SavePluginFile(id));
+            return;
+        }
         let format = self.resin_format;
         let ext = format.extension_for(&self.resin_printer);
         let dialog = FileDialog::save()
@@ -1153,6 +1187,35 @@ impl App {
             .file_name(format!("{}.{ext}", super::dialogs::file_stem(&self.default_name())))
             .title("Save the print");
         self.dialogs.ask(dialog, Pick::SaveResin(format));
+    }
+
+    /// Saves the print in a plugin's file format.
+    pub(super) fn export_plugin_to(&mut self, ctx: &egui::Context, id: &str, path: PathBuf) {
+        let Some(p) = self.plugins.get(id).cloned() else { return };
+        if self.resin() {
+            let (Some(res), Some(job)) = (self.resin_result.clone(), self.resin_job.clone()) else {
+                self.toast(ctx, ToastKind::Info, crate::i18n::tr("Slice the plate first."));
+                return;
+            };
+            let tint = self.resin_mat.color;
+            self.spawn_job("Saving", move |progress| {
+                let thumb = project::render_thumbnail(&[job.solid.clone()], 400, 300, tint);
+                let bytes = crate::plugins::hooks::export::resin(&p, &job, &res, Some(&thumb), progress)?;
+                crate::save::write(&path, &bytes)?;
+                Ok(JobOutcome::Saved(format!("Saved {}", path.display())))
+            });
+        } else {
+            let Some(res) = self.fdm_result.clone() else {
+                self.toast(ctx, ToastKind::Info, crate::i18n::tr("Slice the plate first."));
+                return;
+            };
+            let name = self.default_name();
+            self.spawn_job("Saving", move |progress| {
+                let bytes = crate::plugins::hooks::export::fdm(&p, &res.gcode, &name, &progress.plugin_hooks())?;
+                crate::save::write(&path, &bytes)?;
+                Ok(JobOutcome::Saved(format!("Saved {}", path.display())))
+            });
+        }
     }
 
     pub(super) fn export_resin_to(&mut self, ctx: &egui::Context, format: ResinFormat, path: PathBuf) {

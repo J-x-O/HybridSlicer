@@ -421,7 +421,7 @@ mod tests {
     fn an_endless_loop_runs_out_of_budget() {
         let body = r#"(func (export "hs_run") (param i32 i32 i32 i32) (result i64) (loop $l (br $l)) (i64.const 0))"#;
         let p = plugin(&manifest("org.test.loop", "gcode", ""), body).unwrap();
-        let e = p.run(b"", &Map::new(), json!({}), sandbox::Budget { fuel: 100_000_000, time: std::time::Duration::from_secs(30) }, &sandbox::Hooks::default()).unwrap_err();
+        let e = p.run(b"", &Map::new(), json!({}), sandbox::Budget { fuel: 100_000_000, time: std::time::Duration::from_secs(30), ..sandbox::Budget::light(0) }, &sandbox::Hooks::default()).unwrap_err();
         assert!(e.contains("instruction budget") && e.contains("org.test.loop"), "{e}");
     }
 

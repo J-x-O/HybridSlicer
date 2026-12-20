@@ -156,6 +156,70 @@ impl Mesh {
     }
 }
 
+/// The input of a resin file format's `file` phase: the header (with `layer_sizes`, the size of
+/// each layer as the `layer` phase encoded it) and one blob, the thumbnail's RGB pixels (empty
+/// without one).
+pub struct ExportFile<'a> {
+    pub header: Value,
+    pub blobs: Vec<&'a [u8]>,
+}
+
+impl<'a> ExportFile<'a> {
+    pub fn from_bytes(b: &'a [u8]) -> Result<ExportFile<'a>, String> {
+        if b.len() < 8 || &b[0..4] != b"HSF1" {
+            return Err("not an HSF1 file input".into());
+        }
+        let word = |at: usize| -> Result<usize, String> { b.get(at..at + 4).map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]) as usize).ok_or_else(|| "the input ends early".to_string()) };
+        let n = word(4)?;
+        let header = serde_json::from_slice(b.get(8..8 + n).ok_or("the input ends early")?).map_err(|e| e.to_string())?;
+        let mut at = 8 + n;
+        let count = word(at)?;
+        at += 4;
+        let mut blobs = Vec::with_capacity(count);
+        for _ in 0..count {
+            let len = word(at)?;
+            blobs.push(b.get(at + 4..at + 4 + len).ok_or("the input ends early")?);
+            at += 4 + len;
+        }
+        Ok(ExportFile { header, blobs })
+    }
+}
+
+/// The answer of a resin file format's `file` phase: the file as parts, each either bytes of
+/// the plugin's own or an encoded layer, which the host puts in.
+#[derive(Default)]
+pub struct Recipe {
+    parts: u32,
+    out: Vec<u8>,
+}
+
+impl Recipe {
+    pub fn bytes(&mut self, b: &[u8]) -> &mut Self {
+        if !b.is_empty() {
+            self.parts += 1;
+            self.out.push(0);
+            self.out.extend_from_slice(&(b.len() as u32).to_le_bytes());
+            self.out.extend_from_slice(b);
+        }
+        self
+    }
+
+    /// The layer with this number (from 0), as the `layer` phase encoded it.
+    pub fn layer(&mut self, index: usize) -> &mut Self {
+        self.parts += 1;
+        self.out.push(1);
+        self.out.extend_from_slice(&(index as u32).to_le_bytes());
+        self
+    }
+
+    pub fn finish(&self) -> Vec<u8> {
+        let mut b = b"HSR1".to_vec();
+        b.extend_from_slice(&self.parts.to_le_bytes());
+        b.extend_from_slice(&self.out);
+        b
+    }
+}
+
 /// The plumbing the macros expand to. Not for plugins to call.
 #[doc(hidden)]
 pub mod rt {
@@ -236,6 +300,17 @@ pub mod rt {
         }
     }
 
+    pub fn run_bytes(input: i32, input_len: i32, params: i32, params_len: i32, run: fn(&[u8], &super::Params) -> Result<Vec<u8>, String>) -> i64 {
+        let p = match super::Params::from_json(unsafe { bytes(params, params_len) }) {
+            Ok(p) => p,
+            Err(_) => return BAD_VALUES,
+        };
+        match run(unsafe { bytes(input, input_len) }, &p) {
+            Ok(out) => answer(out),
+            Err(_) => FAILED,
+        }
+    }
+
     pub fn run_gcode(input: i32, input_len: i32, params: i32, params_len: i32, run: fn(&super::GcodeLayer, &str, &super::Params) -> Result<String, String>) -> i64 {
         let p = match super::Params::from_json(unsafe { bytes(params, params_len) }) {
             Ok(p) => p,
@@ -309,6 +384,21 @@ macro_rules! mesh_tool_plugin {
         #[no_mangle]
         pub extern "C" fn hs_run(input: i32, input_len: i32, params: i32, params_len: i32) -> i64 {
             $crate::rt::run_mesh_tool(input, input_len, params, params_len, $run)
+        }
+    };
+}
+
+/// Makes a plugin of kind `exporter`: `run` gets the input bytes and the values (with
+/// `_context`, whose `phase` is `file`, or `layer` for each layer of a resin print) and returns
+/// the bytes to write.
+#[macro_export]
+macro_rules! exporter_plugin {
+    (manifest = $path:literal, run = $run:path) => {
+        $crate::plugin_exports!($path);
+
+        #[no_mangle]
+        pub extern "C" fn hs_run(input: i32, input_len: i32, params: i32, params_len: i32) -> i64 {
+            $crate::rt::run_bytes(input, input_len, params, params_len, $run)
         }
     };
 }

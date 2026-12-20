@@ -411,6 +411,8 @@ pub struct App {
     pub shape: ShapeTools,
     pub project_path: Option<PathBuf>,
     pub resin_format: crate::resin::export::ResinFormat,
+    /// A plugin's file format chosen instead of `resin_format`, by the plugin's id.
+    pub resin_plugin_format: Option<String>,
     pub last_export_gcode: Option<PathBuf>,
 
     pub screenshot: Option<PathBuf>,
@@ -617,6 +619,7 @@ impl App {
             shape: ShapeTools::default(),
             project_path: None,
             resin_format: crate::resin::export::ResinFormat::Sl1,
+            resin_plugin_format: None,
             last_export_gcode: None,
             screenshot: opts.screenshot.clone(),
             frames: 0,
@@ -689,6 +692,10 @@ impl App {
         app.apply_picture_options(&opts);
         if let Some(file) = &opts.plugin_run {
             match crate::plugins::Plugin::from_file(file) {
+                // A file format is used by the name given to --export.
+                Ok(p) if p.manifest.kind == crate::plugins::manifest::Kind::Exporter => {
+                    app.plugins.add_for_this_run(p);
+                }
                 Ok(p) if matches!(p.manifest.kind, crate::plugins::manifest::Kind::Generator | crate::plugins::manifest::Kind::MeshTool) => {
                     if let Err(e) = app.run_model_plugin_now(&cc.egui_ctx, p, &opts.plugin_params) {
                         eprintln!("{e}");
