@@ -67,6 +67,12 @@
     <display_length compare="ge">1000</display_length>
   </requires>
   <releases>
+    <release version="0.33.0" date="2026-12-20">
+      <description>
+        <p>Plugins: small add-ons, one file each, that run in a sandbox and work on every system. They can change the G-code or each layer's lines, change resin layers' exposure and lift, make or change models, write file formats of their own, and add cards, menu items and buttons to the window. Plugins with values get a card in the new Plugins tab of the print settings, and their values are saved with the print settings. AI agents can check plugins and slice with them over MCP. Printer instructions change only when a plugin is turned on.</p>
+      </description>
+      <url>https://github.com/Jorgen-VikingGod/HybridSlicer/releases/tag/v0.33.0</url>
+    </release>
     <release version="0.32.0" date="2026-12-19">
       <description>
         <p>The About window lists everyone who works on HybridSlicer and links to the website. Medium resin supports are denser and hold slopes up to 50 degrees, so leaning figures stay on their supports. Adding supports automatically keeps the ones placed by hand or with kept sizes, and the supports card says when the supports on the model were placed with other settings. Raft vent holes are 4 mm by default so resin drains out of them. Printer instructions change for new resin supports and rafts on the default settings.</p>

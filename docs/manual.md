@@ -47,6 +47,10 @@ HybridSlicer slices models for **filament (FDM)** printers and **resin (MSLA)** 
   - [The preview and cut view](#the-resin-preview-and-cut-view)
   - [Saving the print](#saving-the-print)
 - [Plugins](#plugins)
+  - [Installing and removing plugins](#installing-and-removing-plugins)
+  - [Using a plugin in a print](#using-a-plugin-in-a-print)
+  - [What else plugins can add](#what-else-plugins-can-add)
+  - [Writing a plugin](#writing-a-plugin)
 - [Use with AI agents (MCP)](#use-with-ai-agents-mcp)
 - [Tips for both](#tips-for-both)
 - [Keyboard shortcuts](#keyboard-shortcuts)
@@ -617,17 +621,44 @@ The **cut view** slices the model open so you can look at supports, walls and th
 
 A **plugin** adds something to HybridSlicer without a new version of it: for example a pause at a height, more or less plastic for one kind of line, a slower lift after big resin layers, a new model shape or a file format of your own. A plugin is one `.wasm` file and works on every system.
 
-**Install** a plugin with **Plugins › Install plugin…**, or drop its file on the window. A plugin that wants to do more than its own work (add menu items, run commands, keep values of its own) shows what it may do first, and is installed only when you agree. Plugins can't read or change your files or use the network.
+## Installing and removing plugins
 
-**Use** it in the print settings: plugins with values get a **Plugins** tab, with a card for each plugin. Turn on **Use** for the plugins this print should run and set their values; they are saved with the print settings, so a saved preset or project keeps them. A project that uses a plugin you don't have slices without it and says so under WORTH CHECKING.
+**Install** a plugin with **Plugins › Install plugin…**, or drop its file on the window. A plugin that wants to do more than its own work (add menu items, run commands, keep values of its own) shows what it may do first, and is installed only when you agree. Plugins run in a sandbox: they can't read or change your files, use the network or see the rest of the program.
 
-A plugin can add a file format: for filament prints, type a name with its ending in **Save G-code…**; for resin prints, pick it in the list under SAVE IT. A plugin can make models, found in the **Add** menu, or change the selected model, found in its right-click menu and the **Plugins** menu; one with values asks for them first, and **Undo** takes the change back. A plugin can also add to the window: a card beside the model or under the sliced result, items in the **Add**, **Calibrate** or **Plugins** menu (each plugin's own items are under its name), and buttons below the plate's toolbar. What such a card or button does, it does through the commands you agreed to when installing it, and **Undo** takes back what it changed on the plate in one step.
+**Plugins › Manage plugins…** lists what is installed, with what kind of plugin each one is, and removes plugins. It also lists any plugin files that didn't load, with the reason. **Plugins › Reload plugins** reads the plugins folder again after you copied files into it by hand.
 
-**Plugins › Manage plugins…** lists what is installed and removes plugins, and lists any plugin files that didn't load with the reason. Start with `--no-plugins` to run without any of them.
+![Plugins › Manage plugins… with six plugins installed](manual/images/fdm-plugins-manage.png)
 
-Plugins change the printer instructions only when you turn them on: with none turned on, the G-code is the same as without plugins. The preview and print time come from the slicer, so they don't show what a G-code plugin adds.
+Start with `--no-plugins` to run without any of them, for example to see whether a plugin causes a problem.
 
-To write a plugin, see `docs/plugins.md` in the source code: it describes the interface, and `plugins/template` is a plugin to start from. An AI agent can write one too: `plugins/AGENTS.md` tells it how, and over [MCP](#use-with-ai-agents-mcp) it can check the plugin and slice with it.
+## Using a plugin in a print
+
+Plugins that change the print get a card in the **Plugins** tab of the print settings. The tab shows up once such a plugin is installed. Turn on **Use** for the plugins this print should run, and set their values.
+
+![The Plugins tab with the cards of two plugins](manual/images/fdm-plugins-tab.png)
+
+- The values are saved with the print settings, so a saved preset or project keeps them.
+- A project that uses a plugin you don't have slices without it and says so under WORTH CHECKING.
+- Changing a plugin's value, or installing a newer version of it, marks the last slice as out of date.
+- The search box of the print settings finds plugin values too.
+
+Plugins change the printer instructions only when you turn them on: with none turned on, the G-code and resin files are the same as without plugins. The preview and print time come from the slicer, so they don't show what a G-code plugin adds. Resin layer plugins do show in the print time.
+
+**Example:** the *Flow for one kind of line* example plugin with **Lines** set to *sparse-infill*, **Flow** 1.1 and **From height** 20 mm prints the infill with 10 % more plastic from 20 mm up, and leaves every other line as it was.
+
+## What else plugins can add
+
+- **File formats.** For filament prints, type a file name with the plugin's ending in **Save G-code…**. For resin prints, pick the format in the list under SAVE IT. `--export` uses it too.
+- **Models.** A plugin that makes models puts an entry in the **Add** menu. A plugin that changes a model puts one in the model's right-click menu and in the **Plugins** menu. One with values asks for them first, and **Undo** takes the change back.
+- **Cards, menu items and buttons.** A card beside the model or under the sliced result, items in the **Add**, **Calibrate** or **Plugins** menu (each plugin's own items are under its name), and buttons below the plate's toolbar. What such a card or button does, it does through the commands you agreed to when installing it, and **Undo** takes back what it changed on the plate in one step.
+
+## Writing a plugin
+
+To write a plugin, see `docs/plugins.md` in the source code: it describes the interface. `plugins/template` is a plugin to start from, and `plugins/examples` holds eight more, one for each kind (pause at height, flow for one kind of line, slower lifts after big resin layers, stair steps, subdivide, numbered G-code, a PNG layer stack and a cube maker card).
+
+`hybridslicer --plugin-check plugin.wasm` checks a plugin file, and `hybridslicer --plugin-run plugin.wasm --plugin-params '{"height": 12}' model.stl --export out.gcode` slices with it once, without installing it.
+
+An AI agent can write a plugin too: `plugins/AGENTS.md` tells it how, and over [MCP](#use-with-ai-agents-mcp) it can check the plugin and slice with it.
 
 ---
 
