@@ -130,7 +130,7 @@ impl Runtime {
             _ => {
                 let host = Arc::new(
                     Host::builder(AppInfo { id: "hybridslicer", name: "HybridSlicer", version: env!("CARGO_PKG_VERSION") })
-                        .icon_png(include_bytes!("../../assets/icon-128.png"))
+                        .app_icon(craft_host::AppIconSource::new(include_bytes!("../../assets/icon-128.png")))
                         .i18n(Arc::clone(&crate::i18n::I18N))
                         .lang(lang)
                         .build(),
