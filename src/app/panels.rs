@@ -1056,19 +1056,36 @@ impl App {
             self.island_list(ui, &res);
         }
         section(ui, crate::i18n::tr("SAVE IT"));
+        // Formats that plugins write come after the built-in ones.
+        let plugin_formats: Vec<(String, String)> = self
+            .plugins
+            .plugins
+            .iter()
+            .filter(|p| p.manifest.kind == crate::plugins::manifest::Kind::Exporter && p.manifest.printer == crate::plugins::manifest::Printer::Resin)
+            .map(|p| (p.id().to_owned(), format!("{} (.{})", p.manifest.tr(&p.manifest.name), p.manifest.extensions[0])))
+            .collect();
+        let chosen = self.resin_plugin_format.as_ref().and_then(|id| plugin_formats.iter().find(|(i, _)| i == id)).map(|(_, l)| l.clone());
         egui::ComboBox::from_id_salt("resin_format")
-            .selected_text(self.resin_format.label())
+            .selected_text(chosen.clone().unwrap_or_else(|| self.resin_format.label().to_string()))
             .width(ui.available_width() - 4.0)
             .show_ui(ui, |ui| {
                 for f in ResinFormat::ALL {
-                    ui.selectable_value(&mut self.resin_format, f, f.label());
+                    if ui.selectable_label(chosen.is_none() && self.resin_format == f, f.label()).clicked() {
+                        self.resin_format = f;
+                        self.resin_plugin_format = None;
+                    }
+                }
+                for (id, label) in &plugin_formats {
+                    if ui.selectable_label(self.resin_plugin_format.as_ref() == Some(id), label).clicked() {
+                        self.resin_plugin_format = Some(id.clone());
+                    }
                 }
             });
         let ctx = ui.ctx().clone();
         if ui.add_enabled(self.job.is_none(), egui::Button::new(crate::i18n::tr("Save print"))).clicked() {
             self.export_print(&ctx);
         }
-        if matches!(self.resin_format, ResinFormat::Ctb | ResinFormat::Goo | ResinFormat::Anycubic | ResinFormat::NanoDlp | ResinFormat::Lumen) {
+        if chosen.is_none() && matches!(self.resin_format, ResinFormat::Ctb | ResinFormat::Goo | ResinFormat::Anycubic | ResinFormat::NanoDlp | ResinFormat::Lumen) {
             ui.label(RichText::new(crate::i18n::tr("This format hasn't been tried on a real printer yet. Check the file on your printer before a long print.")).small().color(ui_yellow()));
         }
     }

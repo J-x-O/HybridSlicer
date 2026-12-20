@@ -17,7 +17,7 @@ values checked by the host, cards the host draws). This page is HybridSlicer's o
 | `resin-layers` | Changes each resin layer's exposure and lift | **works** |
 | `generator` | Makes a model from its values | **works** |
 | `mesh-tool` | Changes the selected model | **works** |
-| `exporter` | Writes the print in a file format of its own | planned |
+| `exporter` | Writes the print in a file format of its own | **works** |
 | `ui` | Only adds cards, menu items or toolbar buttons | **works** |
 
 Cards, menu items, toolbar buttons and commands **work** for every kind: cards drawn from a
@@ -66,10 +66,11 @@ to the next except what a plugin with the `settings` permission stores.
 |---|---|---|
 | Imports | none at `api: 1`; at `api: 2` only the host imports below, each needing its permission | refused when installed, naming the import |
 | File size | 32 MiB | refused |
-| Memory | 512 MiB per instance | `memory.grow` returns -1 |
-| Instructions | 50 million per call + 4,000 per input byte; a whole-file G-code run 10 billion + 4,000 per byte | the call fails: "it ran out of its instruction budget" |
-| Time | 60 s per call, 300 s for a whole-file run (checked every 20 million instructions) | the call fails |
-| Answer | 256 MiB | the call fails |
+| Memory | 512 MiB per instance; 2 GiB for a whole job (a whole-file G-code run, a model plugin, a file format) | `memory.grow` returns -1 |
+| Input | half the memory | the call fails |
+| Instructions | 50 million per call + 4,000 per input byte; a whole job 10 billion + 4,000 per byte | the call fails: "it ran out of its instruction budget" |
+| Time | 60 s per call, 300 s for a whole job (checked every 20 million instructions) | the call fails |
+| Answer | 256 MiB; 1 GiB for a whole job | the call fails |
 | WebAssembly features | the standard ones and bulk memory, reference types, tail calls; no SIMD, no 64-bit memory, no threads | refused |
 
 A failed call (a trap, a spent budget, an answer outside the plugin's memory, a negative return
@@ -155,7 +156,8 @@ Any other import, WASI included, is refused when the plugin is installed.
 | `contributes` | Cards, menu items and toolbar buttons. |
 | `permissions` | What it may do beyond its own work: `progress`, `settings`, `commands`, `ui.card`, `ui.menu`, `ui.toolbar`. |
 | `commandAllowlist` | The app commands it may run (needs `commands`): `setting.set`, `plugin.params.set`, `object.add`, `object.select`, `plate.arrange`, `slice.start`, `toast`, `ui.open`. |
-| `extensions` | For `exporter`: the file name endings it writes, without the dot. |
+| `extensions` | For `exporter`: the file name endings it writes, without the dot (letters and digits). |
+| `printer` | For `exporter`: `fdm` or `resin`, the print it writes. |
 | `translations` | Its own text in `de`, `fr` and `es`, keyed by the English text. |
 
 ### Params
@@ -403,6 +405,45 @@ Where they show:
 tool changes every model on the plate, so both can be tried without the window:
 `hybridslicer --empty --plugin-run stair_steps.wasm --plugin-params '{"steps": 3}' --export out.gcode`.
 
+## Kind `exporter`
+
+A file format. The host writes the file the plugin describes; the plugin never opens one.
+
+**Filament** (`"printer": "fdm"`): one call gets the finished G-code as `input` and answers
+with the file's bytes. `_context` is `{"kind": "exporter", "printer": "fdm", "phase": "file",
+"name": "<model name>"}`. In the window its formats are offered in **Save G-code…**: a name
+ending in one of its `extensions` saves in that format.
+
+**Resin** (`"printer": "resin"`) works in two phases, so a print with thousands of large
+layers never has to pass through one call:
+
+1. **`layer`**, once per layer, side by side: `input` is the layer's picture, 8-bit grey,
+   `width × height` bytes, row by row from the top, as the printer's screen shows it (mirroring
+   already done). `_context` holds `phase: "layer"`, `width`, `height`, `count` and `layer`:
+   `{"index", "z", "area_mm2", "exposure_s", "lift_mm", "lift_speed", "wait_s", "bottom"}`. The
+   answer is the encoded layer, in whatever form the format wants.
+2. **`file`**, once: `input` is `"HSF1"`, a u32 length and the header JSON, then a u32 count
+   (1) and the thumbnail blob (u32 length, then RGB bytes; empty without a thumbnail). All
+   numbers are little-endian. The header holds the print: `name`, `printer` (`name`, `width`,
+   `height`, `size_mm`, `height_mm`, `mirror`), `anti_alias`, `layer_height`, `bottom_layers`,
+   `exposure_s`, `bottom_exposure_s`, `total_time_s`, `volume_ml`, `thumbnail` (`width`,
+   `height` or `null`), `layers` (each as in the layer phase) and `layer_sizes`, the size of
+   each encoded layer. The answer is a **recipe** for the file:
+
+   ```text
+   "HSR1", u32 count of parts, then each part:
+     u8 0, u32 n, n bytes     bytes of the plugin's own
+     u8 1, u32 k              the encoded layer k (from 0)
+   ```
+
+   With the sizes known, a format can write layer tables and offsets before the layers. The
+   host checks the recipe and writes the file.
+
+In the window, resin formats are in the list under SAVE IT, after the built-in ones. On the
+command line, `--export file.<ending>` uses an installed plugin (or the one given to
+`--plugin-run`) when its `extensions` hold that ending:
+`hybridslicer --resin --plugin-run png_stack.wasm model.stl --export print.tar`.
+
 ## Writing a plugin in Rust
 
 `plugins/sdk` is the `hybridslicer-plugin` crate. It writes the exports and the manifest
@@ -458,6 +499,12 @@ For models, `generator_plugin!(manifest = ..., run = run)` gives `run` the value
 `Mesh` back, and `mesh_tool_plugin!(manifest = ..., run = run)` gives `run` the model and the
 values. `Mesh` holds `vertices` and `triangles` and reads and writes the `HSM1` form. See
 `plugins/examples/stair-steps` and `plugins/examples/subdivide`.
+
+For file formats, `exporter_plugin!(manifest = ..., run = run)` gives `run` the input bytes
+and the values with `_context`. For resin, `ExportFile::from_bytes` reads the `file` phase's
+input and `Recipe` builds its answer (`bytes`, `layer`, `finish`). See
+`plugins/examples/numbered-gcode` (line numbers and checksums for serial printing) and
+`plugins/examples/png-stack` (each layer a PNG in a tar file).
 
 For cards, menu items and buttons, `ui_plugin!(manifest = ..., event = event)` makes a plugin
 of kind `ui`, and `event_handler!(event)` adds `hs_event` to a G-code plugin. `event` gets the

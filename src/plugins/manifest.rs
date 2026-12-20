@@ -300,6 +300,9 @@ pub struct Manifest {
     /// File name endings an exporter writes, without the dot.
     #[serde(default)]
     pub extensions: Vec<String>,
+    /// For an exporter: which printer's print it writes, `fdm` or `resin`.
+    #[serde(default)]
+    pub printer: Printer,
     /// Its own text in other languages, keyed by language and then by the English text.
     #[serde(default)]
     pub translations: BTreeMap<String, BTreeMap<String, String>>,
@@ -405,6 +408,9 @@ impl Manifest {
             }
             if let Some(e) = self.extensions.iter().find(|e| e.is_empty() || e.len() > 16 || !e.chars().all(|c| c.is_ascii_alphanumeric())) {
                 return Err(format!("The file name ending {e:?} must be 1 to 16 letters or digits, without the dot."));
+            }
+            if self.printer == Printer::Both {
+                return Err("A file format plugin must say which print it writes: \"printer\": \"fdm\" or \"resin\".".into());
             }
         }
         Ok(())

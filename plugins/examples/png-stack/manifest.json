@@ -1,0 +1,13 @@
+{
+  "abi": 1,
+  "api": 1,
+  "id": "org.hybridslicer.examples.png-stack",
+  "name": "PNG stack (tar)",
+  "version": "1.0.0",
+  "author": "HybridSlicer",
+  "description": "Every layer as a grey PNG picture in one tar file, with the print's details in info.json and the preview as preview.png: easy to read with any tool. An example of a plugin that writes a resin file format.",
+  "kind": "exporter",
+  "printer": "resin",
+  "extensions": ["tar"],
+  "translations": {"de": {"PNG stack (tar)": "PNG-Stapel (tar)"}, "fr": {"PNG stack (tar)": "Pile PNG (tar)"}, "es": {"PNG stack (tar)": "Pila PNG (tar)"}}
+}

@@ -20,6 +20,8 @@ pub enum Pick {
     LibraryFolder,
     AddSvg,
     InstallPlugin,
+    /// A file in a plugin's format, by the plugin's id.
+    SavePluginFile(String),
 }
 
 /// The files a dialog's answer names. A Save dialog answers with the one name the person typed
@@ -81,8 +83,21 @@ impl App {
                 let path = paths.swap_remove(0);
                 match one {
                     Pick::SaveGcode => {
-                        let ext = if self.fdm_printer.binary_gcode { "bgcode" } else { "gcode" };
-                        self.export_gcode_to(ctx, with_extension(path, ext))
+                        // A name ending in a plugin's format saves in that format.
+                        match crate::plugins::hooks::export::for_path(&self.plugins.plugins, &path, false) {
+                            Some(p) => {
+                                let id = p.id().to_owned();
+                                self.export_plugin_to(ctx, &id, path)
+                            }
+                            None => {
+                                let ext = if self.fdm_printer.binary_gcode { "bgcode" } else { "gcode" };
+                                self.export_gcode_to(ctx, with_extension(path, ext))
+                            }
+                        }
+                    }
+                    Pick::SavePluginFile(id) => {
+                        let ext = self.plugins.get(&id).and_then(|p| p.manifest.extensions.first().cloned()).unwrap_or_default();
+                        self.export_plugin_to(ctx, &id, with_extension(path, &ext))
                     }
                     Pick::SaveResin(format) => {
                         let ext = format.extension_for(&self.resin_printer);

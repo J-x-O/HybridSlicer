@@ -1,0 +1,13 @@
+{
+  "abi": 1,
+  "api": 1,
+  "id": "org.hybridslicer.examples.numbered-gcode",
+  "name": "Numbered G-code",
+  "version": "1.0.0",
+  "author": "HybridSlicer",
+  "description": "G-code with a line number and a checksum on every line, as some printer hosts want for sending over a serial cable. An example of a plugin that writes a file format.",
+  "kind": "exporter",
+  "printer": "fdm",
+  "extensions": ["gcn"],
+  "translations": {"de": {"Numbered G-code": "Nummerierter G-Code"}, "fr": {"Numbered G-code": "G-code numéroté"}, "es": {"Numbered G-code": "G-code numerado"}}
+}
