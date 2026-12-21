@@ -180,11 +180,16 @@ impl Prefs {
     }
 
     pub fn save(&self) {
+        if let Err(e) = self.try_save() {
+            eprintln!("{e}");
+        }
+    }
+
+    /// Save, saying why when the settings file can't be written.
+    pub fn try_save(&self) -> Result<(), String> {
         let mut store = store().lock().unwrap_or_else(|e| e.into_inner());
         store.set(self.clone());
-        if let Err(e) = store.flush() {
-            eprintln!("Couldn't save the settings: {e}");
-        }
+        store.flush().map_err(|e| format!("Couldn't save the settings: {e}"))
     }
 
     /// Make these choices take effect.

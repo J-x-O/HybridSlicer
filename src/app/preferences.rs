@@ -207,7 +207,7 @@ impl PreferencesDraft for PrefsWindow {
     }
 
     fn apply(&mut self) -> Result<(), String> {
-        self.draft.save();
+        self.draft.try_save()?;
         self.saved = self.draft.clone();
         Ok(())
     }
@@ -226,7 +226,10 @@ mod tests {
 
     #[test]
     fn cancel_drops_the_edits_and_ok_keeps_them() {
-        let start = Prefs::default();
+        // English, not the system's language: cancel puts the language back for the whole test
+        // run, and other tests read English words.
+        let mut start = Prefs::default();
+        start.general.language = "en".into();
         let mut w = PrefsWindow::new(&start);
         assert!(!w.differs());
         w.set("updates.check_at_start", PrefValue::Bool(false));

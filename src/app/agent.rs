@@ -126,8 +126,11 @@ fn agent_panel_least(ui: &egui::Ui) -> f32 {
     (392.0 + label + 2.0 * 14.0 + 2.0 * 10.0 + 8.0).ceil()
 }
 
-fn ids(args: &Value) -> Option<Vec<u64>> {
-    args.get("objects").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).collect())
+/// The model ids a call names in `objects`: none when it names none, an error when one isn't a number.
+fn ids(args: &Value) -> Result<Option<Vec<u64>>, String> {
+    let Some(list) = args.get("objects").filter(|v| !v.is_null()) else { return Ok(None) };
+    let list = list.as_array().ok_or("objects must be a list of model ids")?;
+    list.iter().map(|v| v.as_u64().ok_or_else(|| format!("{v} is not a model id; window_state lists them"))).collect::<Result<_, _>>().map(Some)
 }
 
 fn round1(v: f32) -> f64 {
@@ -271,13 +274,20 @@ impl App {
         )
     }
 
-    /// The models a call names, else the selected ones, else all.
-    fn agent_targets(&self, args: &Value) -> Vec<u64> {
-        match ids(args) {
-            Some(v) if !v.is_empty() => v,
-            _ if !self.selection.is_empty() => self.selection.clone(),
-            _ => self.plate().objects.iter().map(|o| o.id).collect(),
-        }
+    /// The models a call names (an empty list names none), else the selected ones, else all.
+    fn agent_targets(&self, args: &Value) -> Result<Vec<u64>, String> {
+        Ok(match ids(args)? {
+            Some(v) => v,
+            None if !self.selection.is_empty() => self.selection.clone(),
+            None => self.plate().objects.iter().map(|o| o.id).collect(),
+        })
+    }
+
+    /// A file the agent may read or write: inside the folders the call came with, and inside the
+    /// agent folders as they are now, so one taken out in Preferences meanwhile counts at once.
+    fn agent_path(&self, roots: &Roots, path: &str, access: Access) -> Result<PathBuf, String> {
+        let p = roots.check(Path::new(path), access).map_err(|e| e.to_string())?;
+        self.agent.roots().check(&p, access).map_err(|e| e.to_string())
     }
 
     /// Run one of the agent's tools on the open plate.
@@ -289,9 +299,9 @@ impl App {
             "describe_settings" => mcp_answer(crate::mcp::tools::describe_settings(args)),
             "inspect_model" => {
                 let Some(path) = args.get("path").and_then(Value::as_str) else { return Err("path is required".to_owned()).into() };
-                match roots.check(Path::new(path), Access::Read) {
+                match self.agent_path(roots, path, Access::Read) {
                     Ok(p) => mcp_answer(crate::mcp::tools::inspect_model(&json!({"path": p}))),
-                    Err(e) => Err(e.to_string()).into(),
+                    Err(e) => Err(e).into(),
                 }
             }
             "set_mode" => {
@@ -317,9 +327,9 @@ impl App {
                 }
                 let mut files = Vec::new();
                 for p in paths {
-                    match roots.check(Path::new(p), Access::Read) {
+                    match self.agent_path(roots, p, Access::Read) {
                         Ok(f) => files.push(f),
-                        Err(e) => return Err(e.to_string()).into(),
+                        Err(e) => return Err(e).into(),
                     }
                 }
                 let before = self.plate().objects.iter().map(|o| o.id).collect();
@@ -342,7 +352,10 @@ impl App {
                 if args.get("all").and_then(Value::as_bool) == Some(true) {
                     self.select_all();
                 } else {
-                    let want = ids(args).unwrap_or_default();
+                    let want = match ids(args) {
+                        Ok(v) => v.unwrap_or_default(),
+                        Err(e) => return Err(e).into(),
+                    };
                     self.selection = self.plate().objects.iter().filter(|o| want.contains(&o.id)).map(|o| o.id).collect();
                 }
                 Ok(json!({"selected": self.selection})).into()
@@ -353,7 +366,13 @@ impl App {
                 Ok(json!({"objects": self.plate().objects.iter().map(object_entry(&self.selection, &self.supports)).collect::<Vec<_>>()})).into()
             }
             "delete_objects" => {
-                let targets = self.agent_targets(args);
+                let targets = match self.agent_targets(args) {
+                    Ok(t) => t,
+                    Err(e) => return Err(e).into(),
+                };
+                if targets.is_empty() {
+                    return Ok(json!({"deleted": [], "left": self.plate().objects.len()})).into();
+                }
                 self.selection = targets.clone();
                 self.delete_selected();
                 Ok(json!({"deleted": targets, "left": self.plate().objects.len()})).into()
@@ -379,16 +398,19 @@ impl App {
                 if !self.result_is_current() {
                     return Err("slice the plate first: there is no slice of what is on the plate now".to_owned()).into();
                 }
-                let path = match roots.check(Path::new(path), Access::Write) {
+                let path = match self.agent_path(roots, path, Access::Write) {
                     Ok(p) => p,
-                    Err(e) => return Err(e.to_string()).into(),
+                    Err(e) => return Err(e).into(),
                 };
                 if self.resin() {
                     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or(&self.resin_printer.format).to_owned();
                     let Some(format) = crate::resin::export::ResinFormat::from_extension(&ext) else {
                         return Err(format!("HybridSlicer can't write .{ext} files; use the printer's ending, .{}", self.resin_printer.format)).into();
                     };
-                    self.export_resin_to(ctx, format, path.clone());
+                    // .pwmx, .pm5s and the other Anycubic endings share a writer that picks the
+                    // variant from the printer's format: give it the ending asked for.
+                    let variant = (format == crate::resin::export::ResinFormat::Anycubic).then(|| ext.to_lowercase());
+                    self.export_resin_variant(ctx, format, variant, path.clone());
                 } else {
                     self.export_gcode_to(ctx, path.clone());
                 }
@@ -466,51 +488,61 @@ impl App {
         }
     }
 
+    /// Choose printer, materials and print profile by name. Every name is checked first, so a
+    /// wrong one leaves the window as it was.
     fn agent_choose(&mut self, args: &Value) -> Result<Value, String> {
         use crate::mcp::tools::pick;
         let text = |k: &str| args.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
         if self.resin() {
-            if let Some(w) = text("printer") {
-                let p = pick(&self.cat.resin_printers, Some(w), |p| &p.name, "resin printer")?;
-                let i = self.cat.resin_printers.iter().position(|x| x.name == p.name).unwrap_or(0);
-                self.choose_resin_printer(i);
-            }
-            if let Some(w) = text("resin") {
-                self.resin_mat = pick(&self.cat.resins, Some(w), |m| &m.name, "resin")?;
-            }
-            if let Some(w) = text("profile") {
-                self.resin_process = pick(&self.cat.resin_processes, Some(w), |p| &p.name, "resin print profile")?;
-                self.resin_process_base = self.resin_process.clone();
-            }
             if args.get("filaments").is_some() {
                 return Err("the window is in resin mode: choose a resin, or switch with set_mode".into());
             }
+            let printer = text("printer").map(|w| pick(&self.cat.resin_printers, Some(w), |p| &p.name, "resin printer")).transpose()?;
+            let resin = text("resin").map(|w| pick(&self.cat.resins, Some(w), |m| &m.name, "resin")).transpose()?;
+            let profile = text("profile").map(|w| pick(&self.cat.resin_processes, Some(w), |p| &p.name, "resin print profile")).transpose()?;
+            if let Some(p) = printer {
+                let i = self.cat.resin_printers.iter().position(|x| x.name == p.name).unwrap_or(0);
+                self.choose_resin_printer(i);
+            }
+            if let Some(m) = resin {
+                self.resin_mat = m;
+            }
+            if let Some(p) = profile {
+                self.resin_process = p;
+                self.resin_process_base = self.resin_process.clone();
+            }
         } else {
-            if let Some(w) = text("printer") {
-                let p = pick(&self.cat.fdm_printers, Some(w), |p| &p.name, "filament printer")?;
+            if args.get("resin").is_some() {
+                return Err("the window is in filament mode: choose filaments, or switch with set_mode".into());
+            }
+            let printer = text("printer").map(|w| pick(&self.cat.fdm_printers, Some(w), |p| &p.name, "filament printer")).transpose()?;
+            let slots = (printer.as_ref().unwrap_or(&self.fdm_printer).extruders as usize).max(1);
+            let filaments = match args.get("filaments") {
+                None => None,
+                Some(v) => {
+                    let list = v.as_array().ok_or("filaments must be a list of filament names, one for each tool head")?;
+                    if list.len() > slots {
+                        let name = &printer.as_ref().unwrap_or(&self.fdm_printer).name;
+                        return Err(format!("{name} has {slots} tool head(s); give at most {slots} filaments"));
+                    }
+                    Some(list.iter().map(|n| pick(&self.cat.filaments, Some(n.as_str().ok_or("filaments must be names")?), |f| &f.name, "filament")).collect::<Result<Vec<_>, _>>()?)
+                }
+            };
+            let profile = text("profile").map(|w| pick(&self.cat.fdm_processes, Some(w), |p| &p.name, "print profile")).transpose()?;
+            if let Some(p) = printer {
                 let i = self.cat.fdm_printers.iter().position(|x| x.name == p.name).unwrap_or(0);
                 self.choose_fdm_printer(i);
             }
-            if let Some(list) = args.get("filaments").and_then(Value::as_array) {
-                let slots = (self.fdm_printer.extruders as usize).max(1);
-                if list.len() > slots {
-                    return Err(format!("{} has {slots} tool head(s); give at most {slots} filaments", self.fdm_printer.name));
-                }
-                for (slot, name) in list.iter().enumerate() {
-                    let f = pick(&self.cat.filaments, name.as_str(), |f| &f.name, "filament")?;
-                    if slot < self.filaments.len() {
-                        self.filaments[slot] = f;
-                    } else {
-                        self.filaments.push(f);
-                    }
+            for (slot, f) in filaments.into_iter().flatten().enumerate() {
+                if slot < self.filaments.len() {
+                    self.filaments[slot] = f;
+                } else {
+                    self.filaments.push(f);
                 }
             }
-            if let Some(w) = text("profile") {
-                self.fdm_process = pick(&self.cat.fdm_processes, Some(w), |p| &p.name, "print profile")?;
+            if let Some(p) = profile {
+                self.fdm_process = p;
                 self.fdm_process_base = self.fdm_process.clone();
-            }
-            if args.get("resin").is_some() {
-                return Err("the window is in filament mode: choose filaments, or switch with set_mode".into());
             }
         }
         Ok(self.window_state())
@@ -522,7 +554,14 @@ impl App {
         let values = args.get("values").filter(|v| v.is_object()).ok_or("values must be an object of setting names and values")?;
         match group {
             "filament_process" => self.fdm_process = with_settings(&self.fdm_process, Some(values), group)?,
-            "filament_printer" => self.fdm_printer = with_settings(&self.fdm_printer, Some(values), group)?,
+            "filament_printer" => {
+                let printer = with_settings(&self.fdm_printer, Some(values), group)?;
+                // The printer editor offers 1 to 16 tool heads; the window keeps a filament for each.
+                if !(1..=16).contains(&printer.extruders) {
+                    return Err(format!("extruders must be between 1 and 16, not {}", printer.extruders));
+                }
+                self.fdm_printer = printer;
+            }
             "filament" => {
                 let slot = args.get("slot").and_then(Value::as_u64).map(|s| s as usize);
                 if let Some(s) = slot.filter(|s| *s == 0 || *s > self.filaments.len()) {
@@ -546,9 +585,9 @@ impl App {
 
     fn agent_transform(&mut self, args: &Value) -> Result<Value, String> {
         let num = |k: &str| args.get(k).and_then(Value::as_f64).map(|v| v as f32);
-        let targets = self.agent_targets(args);
+        let targets = self.agent_targets(args)?;
         if targets.is_empty() {
-            return Err("there are no models on the plate".into());
+            return Err("no models named: there are no models on the plate, or objects was empty".into());
         }
         if let Some(s) = num("scale").filter(|s| !(0.01..=100.0).contains(s)) {
             return Err(format!("scale {s} is out of range; give a factor between 0.01 and 100"));
@@ -580,9 +619,9 @@ impl App {
         if !self.resin() {
             return Err("supports are placed by hand only for resin. For filament, set the print setting \"support\" with change_settings (group filament_process, e.g. {\"support\": \"Tree\"})".into());
         }
-        let targets = self.agent_targets(args);
+        let targets = self.agent_targets(args)?;
         if targets.is_empty() {
-            return Err("there are no models on the plate".into());
+            return Err("no models named: there are no models on the plate, or objects was empty".into());
         }
         self.push_undo();
         let placed: Vec<(u64, usize)> = targets.iter().map(|id| (*id, self.auto_support(*id))).collect();
@@ -710,7 +749,14 @@ mod tests {
     }
 
     /// Run a tool as the agent would, waiting for the window's work when it starts some.
+    /// The agent folders in Preferences are the ones the call came with, unless a test changes them.
     fn call(app: &mut App, ctx: &egui::Context, name: &str, args: Value, roots: &Roots) -> Result<Value, String> {
+        *app.agent.roots.write().unwrap() = roots.clone();
+        call_as_now(app, ctx, name, args, roots)
+    }
+
+    /// Run a tool with the agent folders as Preferences has them now.
+    fn call_as_now(app: &mut App, ctx: &egui::Context, name: &str, args: Value, roots: &Roots) -> Result<Value, String> {
         match app.agent_call(ctx, name, &args, roots) {
             Answer::Now(r) if r.is_error => Err(r.first_text().to_owned()),
             Answer::Now(r) => Ok(serde_json::from_str(r.first_text()).unwrap_or(Value::Null)),
@@ -842,6 +888,60 @@ mod tests {
         assert!(r.first_text().starts_with("Changed: infill_density, walls\n") || r.first_text().starts_with("Changed: walls, infill_density\n"), "{}", r.first_text());
         // Errors and pictures stay as they are.
         assert_eq!(headed("slice", ToolResult::error("busy")).first_text(), "busy");
+    }
+
+    #[test]
+    fn an_empty_list_names_no_models_and_a_bad_id_is_refused() {
+        let (mut app, ctx) = app();
+        let none = Roots::default();
+        call(&mut app, &ctx, "add_shape", json!({"shape": "cube"}), &none).unwrap();
+        call(&mut app, &ctx, "add_shape", json!({"shape": "sphere"}), &none).unwrap();
+        let out = call(&mut app, &ctx, "delete_objects", json!({"objects": []}), &none).unwrap();
+        assert_eq!(out["left"], 2, "an empty list deleted models: {out}");
+        assert!(call(&mut app, &ctx, "delete_objects", json!({"objects": ["one"]}), &none).is_err());
+        assert!(call(&mut app, &ctx, "transform", json!({"objects": [], "x": 10.0}), &none).is_err());
+        assert_eq!(app.plate().objects.len(), 2);
+        app.selection.clear();
+        call(&mut app, &ctx, "delete_objects", json!({}), &none).unwrap();
+        assert!(app.plate().objects.is_empty(), "no list and nothing selected: every model");
+    }
+
+    #[test]
+    fn a_folder_taken_out_in_preferences_counts_for_calls_already_sent() {
+        let (mut app, ctx) = app();
+        let dir = folder("taken-out");
+        crate::shapes::cube(20.0).write_stl(&dir.join("cube.stl")).unwrap();
+        let sent_with = Roots::new(std::slice::from_ref(&dir), std::slice::from_ref(&dir)).unwrap();
+        *app.agent.roots.write().unwrap() = Roots::default();
+        let e = call_as_now(&mut app, &ctx, "open_model", json!({"paths": [dir.join("cube.stl")]}), &sent_with).unwrap_err();
+        assert!(e.contains("root") || e.contains("outside"), "{e}");
+        assert!(app.plate().objects.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_tool_head_count_the_window_cant_hold_is_refused() {
+        let (mut app, ctx) = app();
+        let none = Roots::default();
+        let e = call(&mut app, &ctx, "change_settings", json!({"group": "filament_printer", "values": {"extruders": 4294967295u64}}), &none).unwrap_err();
+        assert!(e.contains("extruders"), "{e}");
+        assert_eq!(app.fdm_printer.extruders, FdmPrinter::default().extruders);
+        call(&mut app, &ctx, "change_settings", json!({"group": "filament_printer", "values": {"extruders": 2}}), &none).unwrap();
+        assert_eq!(app.fdm_printer.extruders, 2);
+    }
+
+    #[test]
+    fn a_wrong_name_in_choose_changes_nothing() {
+        let (mut app, ctx) = app();
+        let none = Roots::default();
+        let before = app.fdm_printer.name.clone();
+        let other = app.cat.fdm_printers.iter().find(|p| p.name != before).expect("a second printer").name.clone();
+        assert!(call(&mut app, &ctx, "choose", json!({"printer": other, "profile": "no such profile at all"}), &none).is_err());
+        assert_eq!(app.fdm_printer.name, before, "the printer changed although the profile was wrong");
+        assert!(call(&mut app, &ctx, "choose", json!({"printer": other, "filaments": ["no such filament"]}), &none).is_err());
+        assert_eq!(app.fdm_printer.name, before);
+        call(&mut app, &ctx, "choose", json!({"printer": other}), &none).unwrap();
+        assert_eq!(app.fdm_printer.name, other);
     }
 
     #[test]

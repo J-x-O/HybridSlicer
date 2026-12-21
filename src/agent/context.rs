@@ -35,7 +35,7 @@ Work on what is open; don't start over unless asked.\n\
 - Resin prints need supports: auto_supports places them. For filament, supports are the print setting \"support\" (none, normal, tree, organic).\n\
 - slice slices the plate and answers when it is done, with print time, material and warnings. Slice again after changing anything.\n\
 - save_print saves the sliced print; models are opened and prints saved only inside the agent folders.\n\
-- Every change can be undone by the person with Ctrl+Z, and by you with undo.\n\
+- Changes to the models on the plate (adding, moving, deleting, supports) can be undone by the person with Ctrl+Z, and by you with undo. Settings, materials, the printer and the mode are not undone: say what they were before you change them.\n\
 End with a short summary in plain words of what you changed and what came out (print time, material, warnings).";
 
 impl AgentContext for HybridContext {

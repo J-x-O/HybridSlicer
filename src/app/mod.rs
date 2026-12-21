@@ -474,7 +474,7 @@ pub struct StartOptions {
     pub scheme: Option<String>,
     pub demo_paint: bool,
     pub demo_mixes: bool,
-    /// Start without the last session, the saved chat and the update check (tests).
+    /// Start without the saved preferences, the last session, the saved chat and the update check (tests).
     pub no_session: bool,
 }
 
@@ -485,8 +485,12 @@ impl App {
 
     /// The window's state, without a window for tests (`render` is then `None`: no graphics card).
     pub fn build(egui_ctx: &egui::Context, render: Option<&eframe::egui_wgpu::RenderState>, opts: StartOptions) -> Self {
-        let prefs = crate::prefs::Prefs::load();
-        prefs.apply(egui_ctx);
+        // Tests start from the defaults and leave the language alone: not the person's own
+        // choices, and not a language other tests running at the same time don't expect.
+        let prefs = if opts.no_session { crate::prefs::Prefs::default() } else { crate::prefs::Prefs::load() };
+        if !opts.no_session {
+            prefs.apply(egui_ctx);
+        }
         let agent_chat = (!opts.no_session).then(|| crate::profiles::config_dir().join("agent"));
         let cat = Catalogue::load();
         let fdm_printer = cat.fdm_printers.first().cloned().unwrap_or_default();
