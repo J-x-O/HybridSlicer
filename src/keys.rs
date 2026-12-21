@@ -29,10 +29,12 @@ pub enum Command {
     TogglePreview,
     HomeView,
     Fullscreen,
+    Preferences,
+    ToggleAgent,
 }
 
 impl Command {
-    pub const ALL: [Command; 21] = [
+    pub const ALL: [Command; 23] = [
         Command::AddModels,
         Command::SaveProject,
         Command::SaveProjectAs,
@@ -54,6 +56,8 @@ impl Command {
         Command::TogglePreview,
         Command::HomeView,
         Command::Fullscreen,
+        Command::Preferences,
+        Command::ToggleAgent,
     ];
 
     pub fn label(self) -> &'static str {
@@ -79,6 +83,8 @@ impl Command {
             Command::TogglePreview => "Prepare / preview",
             Command::HomeView => "Reset the view",
             Command::Fullscreen => "Full screen",
+            Command::Preferences => "Preferences",
+            Command::ToggleAgent => "Show or hide the agent",
         }
     }
 
@@ -106,6 +112,8 @@ impl Command {
             Command::TogglePreview => "toggle_preview",
             Command::HomeView => "home_view",
             Command::Fullscreen => "fullscreen",
+            Command::Preferences => "preferences",
+            Command::ToggleAgent => "toggle_agent",
         }
     }
 
@@ -207,6 +215,8 @@ pub fn defaults() -> BTreeMap<Command, Vec<Binding>> {
         (TogglePreview, vec![k(Key::Tab, false, false)]),
         (HomeView, vec![k(Key::Home, false, false)]),
         (Fullscreen, vec![k(Key::F11, false, false)]),
+        (Preferences, vec![k(Key::Comma, true, false)]),
+        (ToggleAgent, vec![k(Key::A, true, true)]),
     ])
 }
 

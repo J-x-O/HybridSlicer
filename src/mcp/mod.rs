@@ -6,7 +6,7 @@
 //! standard error.
 
 mod render;
-mod tools;
+pub(crate) mod tools;
 
 use craft_mcp_server::{Contents, Info, Options, Server};
 use serde_json::{json, Value};
@@ -15,7 +15,7 @@ const MANUAL: &str = include_str!("../../docs/manual.md");
 const MANUAL_URI: &str = "hybridslicer://manual";
 
 /// Everything the server offers, with the shape of each tool's input.
-fn tool_list() -> Value {
+pub(crate) fn tool_list() -> Value {
     let plugins = json!({"type": "array", "description": "Plugins to run in this slice, in order, without installing them: each {\"path\": \"file.wasm\"} or {\"id\": \"an installed plugin\"}, with optional \"params\" (its values; missing ones take the plugin's defaults). G-code and layer plugins change the print; a file format plugin writes the file when output_path ends in one of its endings.", "items": {"type": "object", "properties": {"path": {"type": "string"}, "id": {"type": "string"}, "params": {"type": "object"}}}});
     let models = json!({
         "type": "array",

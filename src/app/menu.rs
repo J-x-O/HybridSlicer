@@ -89,6 +89,8 @@ impl App {
             file.push(item("file.send", "Send to network printer…").into());
         }
         file.push(Node::Separator);
+        file.push(self.keyed(Command::Preferences, "Preferences…").role(ItemRole::Settings).into());
+        file.push(Node::Separator);
         file.push(item("file.quit", "Quit").role(ItemRole::Quit).into());
 
         let mirror = ["Left-right (X)", "Front-back (Y)", "Top-bottom (Z)"].iter().enumerate().map(|(k, name)| with("edit.mirror", k, name).enabled(selected).into()).collect();
@@ -130,6 +132,7 @@ impl App {
         view.push(Node::Separator);
         view.push(item("view.overhangs", "Highlight overhangs").check(self.show_overhang).into());
         view.push(self.keyed(Command::Fullscreen, "Full screen").check(fullscreen).into());
+        view.push(self.keyed(Command::ToggleAgent, "Agent").check(self.prefs.agent.shown).into());
         view.push(Node::Separator);
         let themes = Theme::ALL.iter().enumerate().map(|(k, t)| with("view.theme", k, t.label()).radio(self.prefs.appearance.theme == *t).into()).collect();
         view.push(Node::submenu(tr("Theme"), themes).english("Theme").role(ItemRole::Appearance));

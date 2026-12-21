@@ -51,6 +51,7 @@ HybridSlicer slices models for **filament (FDM)** printers and **resin (MSLA)** 
   - [Using a plugin in a print](#using-a-plugin-in-a-print)
   - [What else plugins can add](#what-else-plugins-can-add)
   - [Writing a plugin](#writing-a-plugin)
+- [The agent panel](#the-agent-panel)
 - [Use with AI agents (MCP)](#use-with-ai-agents-mcp)
 - [Tips for both](#tips-for-both)
 - [Keyboard shortcuts](#keyboard-shortcuts)
@@ -73,6 +74,10 @@ HybridSlicer slices models for **filament (FDM)** printers and **resin (MSLA)** 
 **Your workspace.** Both side panels are made of cards: drag a card by its title to reorder it or move it to the other panel, click a title to fold it away, right-click for *Move up, down, to the other panel*. **View → Restore default layout** puts everything back. The program remembers your layout, language and theme (View → Theme, View → Language), and the window's size and place. At first the language and the theme follow the system: the system's language if there is a translation for it, and light or dark as the system is set, switching when the system does.
 
 ![The same workspace in the light theme](manual/images/fdm-prepare-light.png)
+
+**Preferences.** **File → Preferences…** (Ctrl+,) holds your own choices in one place: the theme and the system title bar under *Appearance*, the *Language*, the check for *Updates* at start, and the [agent](#the-agent-panel). The search field at the top finds a setting by name. The theme and the language show at once; **OK** keeps them, **Cancel** puts back what was there. The same choices are still in the View and Help menus.
+
+![File → Preferences…](manual/images/preferences.png)
 
 **The title bar.** On most desktops the program draws its own title bar, with the window buttons in your desktop's style and order (GNOME, KDE, Windows) and the traffic lights on macOS. The top row is the title bar: the menus, the Filament and Resin switch and Slice sit in it, and dragging an empty part of it moves the window. On tiling desktops such as Sway or Hyprland the system's frame stays, and the row sits under it. **View → Use system title bar** gives it to the system everywhere, from the next start.
 
@@ -666,6 +671,22 @@ An AI agent can write a plugin too: `plugins/AGENTS.md` tells it how, and over [
 
 ---
 
+# The agent panel
+
+**View → Agent** (Ctrl+Shift+A) opens a panel on the right where you can ask an AI agent to work on the plate you see: "Add a 20 mm cube next to the bear, set the walls to 3 and slice", "Switch to resin, put the model on supports and slice it at 0.05 mm", "Which of my print profiles prints this fastest?". The agent picks printers and materials, changes print settings by name, opens models, moves, turns and resizes them, places resin supports, slices and saves the print, and tells you what came out (print time, material, warnings).
+
+![The agent panel on the right of the window](manual/images/agent-panel.png)
+
+**What it needs.** The agent is your own **Claude Code**, **Codex** or **OpenCode**, installed and signed in on this computer with your own plan; HybridSlicer runs it and never sees your sign-in. Pick the program and its model at the top of the panel or in **File → Preferences… → Agent**. If the program is missing or not signed in, the panel says how to install it or sign in, with the command to type in a terminal.
+
+**What it may do.** Claude Code and OpenCode get only HybridSlicer's tools: they can't run other programs or look around your computer. Codex also keeps its own tools for reading files, inside its read-only sandbox, so what it can read depends on how you set Codex up. The agent opens models and saves prints only in the **agent folders** (your Documents folder at first; set them in Preferences, one per line). With **Ask before opening or saving files** on, it waits for your **Allow** each time it wants to read a file or save a print. Changes to the plate and the settings happen at once. **Undo** (Ctrl+Z) takes back what it did to the models on the plate (adding, moving, deleting, supports), as it does for your own changes; a changed setting stays until you change it back. A changed print profile shows a `*`, as when you change it yourself, so you can keep it as your own preset or not. **Stop** ends a request at any time, and **New chat** starts over.
+
+**Looking at the result.** With **Look at the plate after each change** on (Preferences → Agent), the agent checks a picture of the window before it answers, and fixes what doesn't match your request. It takes a little longer.
+
+![Preferences → Agent](manual/images/preferences-agent.png)
+
+The chat is kept in the settings folder between sessions. For an agent outside the window, the next section explains the MCP server.
+
 # Use with AI agents (MCP)
 
 HybridSlicer can run as an **MCP server** (Model Context Protocol), so an AI agent, such as Claude or another assistant that supports MCP, can slice models for you. It runs without a window and talks over standard input and output.
@@ -736,6 +757,8 @@ The manual you are reading is also offered to the agent as the resource `hybrids
 | Tab | Prepare / preview |
 | Home | Reset the view |
 | F11 | Full screen, and back |
+| Ctrl+, | Preferences |
+| Ctrl+Shift+A | Show or hide the agent panel |
 
 You can change the keys in **Help → Keyboard shortcuts**. Each command has a row with its keys. Click a key and press the new one to change it, or click **+** to give the command one more key. The curved arrow puts the command's usual keys back, and **×** leaves it without a key. **Escape** stops waiting for a key, and **Reset all** puts every key back. A key you give to one command is taken away from the command that had it, and the list says which one.
 
@@ -757,4 +780,4 @@ Run `hybridslicer --help` for every option. Useful ones:
 - `--mcp` runs the program as an MCP server for AI agents, with no window (see [Use with AI agents](#use-with-ai-agents-mcp)).
 - `--no-plugins` starts without any plugins; `--plugins <folder>` also loads the plugins in a folder for this run; `--plugin-check <file.wasm>` checks a plugin and prints a report; `--plugin-run <file.wasm> --plugin-params '{"height": 12}'` uses a plugin for one run without installing it (see [Plugins](#plugins)).
 - `HYBRIDSLICER_TITLEBAR=system` (or `=app`) chooses who draws the title bar for one run, whatever the setting says.
-- `--screenshot file.png` saves a picture of the window; with `--tool`, `--tab`, `--window`, `--fold`, `--scheme`, `--demo-paint` and `--demo-mixes` it can open the tool, tab or window you want and fold cards, which is how the pictures in this manual were made.
+- `--screenshot file.png` saves a picture of the window; with `--tool`, `--tab`, `--window` (also `preferences`, `preferences:agent` and `agent`), `--fold`, `--scheme`, `--demo-paint` and `--demo-mixes` it can open the tool, tab or window you want and fold cards, which is how the pictures in this manual were made.

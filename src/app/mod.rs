@@ -3,6 +3,7 @@
 
 mod about;
 mod actions;
+mod agent;
 mod calibrate;
 mod context;
 mod control;
@@ -14,6 +15,7 @@ mod menu;
 pub mod frame;
 pub mod placement;
 mod mixes;
+mod preferences;
 mod panels;
 mod patterns;
 mod plugins;
@@ -299,8 +301,14 @@ pub struct App {
     /// The command waiting for a new key, and which of its keys it replaces (`None`: one more).
     pub capturing: Option<(crate::keys::Command, Option<usize>)>,
     pub key_notice: String,
-    /// Theme and language.
+    /// Theme, language, updates and the agent's setup.
     pub prefs: crate::prefs::Prefs,
+    /// The agent panel and the agent's calls (`agent.rs`).
+    pub agent: agent::AgentState,
+    /// False in tests: nothing is written to the settings folder's session.
+    pub keeps_session: bool,
+    /// File › Preferences…, while it is open.
+    pub preferences: Option<preferences::PrefsWindow>,
     pub measure: Vec<Vec3>,
     pub show_overhang: bool,
     pub lock_scale: bool,
@@ -335,6 +343,9 @@ pub struct App {
     pub raster: Option<GpuRaster>,
     pub gpu_label: String,
     pub job: Option<RunningJob>,
+    /// Why the last background job failed, until the next one starts: the agent's slice and
+    /// save answer with it.
+    pub job_error: Option<String>,
 
     pub fdm_result: Option<Arc<FdmResult>>,
     pub fdm_fingerprint: u64,
@@ -463,12 +474,24 @@ pub struct StartOptions {
     pub scheme: Option<String>,
     pub demo_paint: bool,
     pub demo_mixes: bool,
+    /// Start without the saved preferences, the last session, the saved chat and the update check (tests).
+    pub no_session: bool,
 }
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, opts: StartOptions) -> Self {
-        let prefs = crate::prefs::Prefs::load();
-        prefs.apply(&cc.egui_ctx);
+        Self::build(&cc.egui_ctx, cc.wgpu_render_state.as_ref(), opts)
+    }
+
+    /// The window's state, without a window for tests (`render` is then `None`: no graphics card).
+    pub fn build(egui_ctx: &egui::Context, render: Option<&eframe::egui_wgpu::RenderState>, opts: StartOptions) -> Self {
+        // Tests start from the defaults and leave the language alone: not the person's own
+        // choices, and not a language other tests running at the same time don't expect.
+        let prefs = if opts.no_session { crate::prefs::Prefs::default() } else { crate::prefs::Prefs::load() };
+        if !opts.no_session {
+            prefs.apply(egui_ctx);
+        }
+        let agent_chat = (!opts.no_session).then(|| crate::profiles::config_dir().join("agent"));
         let cat = Catalogue::load();
         let fdm_printer = cat.fdm_printers.first().cloned().unwrap_or_default();
         let fdm_process = cat
@@ -492,7 +515,7 @@ impl App {
         let mut viewport = None;
         let mut raster = None;
         let mut gpu_label = "No graphics card found".to_string();
-        if let Some(rs) = cc.wgpu_render_state.as_ref() {
+        if let Some(rs) = render {
             viewport = Some(Viewport3d::new(&rs.device, &rs.queue));
             raster = Some(GpuRaster::new(&rs.adapter, &rs.device, &rs.queue));
             let info = rs.adapter.get_info();
@@ -536,6 +559,9 @@ impl App {
             keys: crate::keys::Keymap::load(),
             capturing: None,
             key_notice: String::new(),
+            agent: agent::AgentState::new(&prefs.agent, agent_chat),
+            keeps_session: !opts.no_session,
+            preferences: None,
             prefs,
             measure: Vec::new(),
             show_overhang: false,
@@ -565,6 +591,7 @@ impl App {
             raster,
             gpu_label,
             job: None,
+            job_error: None,
             fdm_result: None,
             fdm_fingerprint: 0,
             resin_result: None,
@@ -590,7 +617,7 @@ impl App {
             support_placed_with: AHashMap::new(),
             toasts: Vec::new(),
             dialogs: {
-                let ctx = cc.egui_ctx.clone();
+                let ctx = egui_ctx.clone();
                 craft_dialogs::Dialogs::new(craft_dialogs::Wake::new(move || ctx.request_repaint()))
             },
             settings_filter: String::new(),
@@ -629,7 +656,7 @@ impl App {
             menu_fired: Vec::new(),
             delete_pressed: false,
             plate_view: None,
-            control: control::Control::start(&cc.egui_ctx),
+            control: if opts.no_session { None } else { control::Control::start(egui_ctx) },
             screenshot_sent: false,
             auto_slice: opts.slice,
             frame_times: [0.016; 30],
@@ -646,7 +673,8 @@ impl App {
             || opts.auto_supports
             || opts.printer.is_some()
             || opts.tool.is_some()
-            || opts.window.is_some();
+            || opts.window.is_some()
+            || opts.no_session;
         if !automated {
             app.load_session();
             // A quiet look for a newer release (when the setting allows it); says something only
@@ -679,8 +707,7 @@ impl App {
             }
         } else if let Some(proj) = opts.files.iter().find(|f| crate::project::is_project(f)) {
             // A saved project given on the command line opens as a project.
-            let ctx = cc.egui_ctx.clone();
-            app.load_project_from(&ctx, proj.clone());
+            app.load_project_from(egui_ctx, proj.clone());
         } else {
             app.import_files_now(&opts.files);
         }
@@ -699,7 +726,7 @@ impl App {
                     app.plugins.add_for_this_run(p);
                 }
                 Ok(p) if matches!(p.manifest.kind, crate::plugins::manifest::Kind::Generator | crate::plugins::manifest::Kind::MeshTool) => {
-                    if let Err(e) = app.run_model_plugin_now(&cc.egui_ctx, p, &opts.plugin_params) {
+                    if let Err(e) = app.run_model_plugin_now(egui_ctx, p, &opts.plugin_params) {
                         eprintln!("{e}");
                         std::process::exit(2);
                     }
@@ -782,8 +809,8 @@ impl App {
 
     /// Opens a window by name, as `--window` (and the control server's `ui.open`) asks for:
     /// printer, material, send, note, lists, library, update (a check for updates), update-prompt
-    /// (the prompt for a made-up release), mixes, about or shortcuts. False for an
-    /// unknown name.
+    /// (the prompt for a made-up release), mixes, about, shortcuts, preferences (or one of its
+    /// pages: `preferences:agent`) or agent (the agent panel). False for an unknown name.
     pub fn open_window(&mut self, what: &str) -> bool {
         match what {
             "printer" => self.show_printer = true,
@@ -793,6 +820,9 @@ impl App {
             "lists" => self.show_lists = true,
             "library" => self.show_library = true,
             "about" => self.show_about = true,
+            "preferences" => self.open_preferences(None),
+            page if page.starts_with("preferences:") => self.open_preferences(page.strip_prefix("preferences:")),
+            "agent" => self.prefs.agent.shown = true,
             "plugins" => self.show_plugins = true,
             "shortcuts" => self.show_shortcuts = true,
             "update" => self.updates.check_now(),
@@ -802,6 +832,31 @@ impl App {
             _ => return false,
         }
         true
+    }
+
+    /// File › Preferences…, on `page` (appearance, language, updates or agent) when given.
+    pub fn open_preferences(&mut self, page: Option<&str>) {
+        let w = preferences::PrefsWindow::new(&self.prefs);
+        self.preferences = Some(match page {
+            Some(p) => w.at(p),
+            None => w,
+        });
+    }
+
+    /// One pass of the Preferences window while it is open; saved choices take effect at once.
+    fn preferences_window(&mut self, ui: &mut egui::Ui) {
+        let Some(mut w) = self.preferences.take() else { return };
+        let (saved, closed) = w.show(ui, self.screenshot.is_some());
+        if let Some(mut prefs) = saved {
+            // Whether the agent panel shows is the View menu's, not the window's.
+            prefs.agent.shown = self.prefs.agent.shown;
+            self.prefs = prefs;
+            self.prefs.apply(ui.ctx());
+            self.agent.follow(&self.prefs.agent);
+        }
+        if !closed {
+            self.preferences = Some(w);
+        }
     }
 
     pub fn plate(&self) -> &Plate {
@@ -863,6 +918,7 @@ impl App {
         let progress = Progress::default();
         progress.set(0.0, label);
         let (tx, rx) = channel();
+        self.job_error = None;
         let p = progress.clone();
         let spawned = std::thread::Builder::new().name("slice-job".into()).spawn(move || {
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&p)));
@@ -908,10 +964,13 @@ impl App {
         match result {
             Ok(outcome) => self.finish_job(ctx, outcome),
             Err(e) if was_cancelled || e == "Cancelled" => {
-                let _ = e;
+                self.job_error = Some(e);
                 self.toast(ctx, ToastKind::Info, crate::i18n::tr("Cancelled"));
             }
-            Err(e) => self.toast(ctx, ToastKind::Bad, e),
+            Err(e) => {
+                self.job_error = Some(e.clone());
+                self.toast(ctx, ToastKind::Bad, e);
+            }
         }
     }
 
@@ -1052,6 +1111,7 @@ impl eframe::App for App {
         theme::follow_system(&ctx);
         theme::follow_mode(&ctx, self.resin());
         self.poll_job(&ctx);
+        self.serve_agent(&ctx);
         self.take_dialog_answers(&ctx);
         self.handle_keys(&ctx);
         self.handle_dropped_files(&ctx);
@@ -1081,6 +1141,7 @@ impl eframe::App for App {
         self.window_title(&ctx);
         self.top_bar(ui);
         self.status_bar(ui);
+        self.agent_panel(ui);
         self.dock_panels(ui);
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(theme::ui_bg()))
@@ -1091,6 +1152,7 @@ impl eframe::App for App {
         self.plugin_windows(ui);
         // Help › About, on its own dialog host like the updater's.
         self.about.show(ui, &mut self.show_about, &self.gpu_label);
+        self.preferences_window(ui);
         // The updater's dialogs, over the window. An update waits while a slice or an export runs.
         match self.updates.show(ui, self.prefs.updates.check_at_start, self.job.is_none()) {
             Some(updates::Wish::OpenUrl(url)) => updates::open_in_browser(&url),

@@ -2,8 +2,8 @@
     {
         "type": "git",
         "url": "https://github.com/storytold/craft-libs",
-        "commit": "c5da8ea10152b741b3bd031f49c278729cc8e83c",
-        "dest": "flatpak-cargo/git/craft-libs-c5da8ea"
+        "commit": "6aa9675af2bbf9c8f298ac32424adec61f7aba6d",
+        "dest": "flatpak-cargo/git/craft-libs-6aa9675"
     },
     {
         "type": "git",
@@ -1450,7 +1450,25 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/appkit\" \"cargo/vendor/craft-appkit\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/agent\" \"cargo/vendor/craft-agent\""
+        ]
+    },
+    {
+        "type": "inline",
+        "contents": "[package]\nname = \"craft-agent\"\ndescription = \"The in-app agent window every Craft app can show: the person's own command-line agent (Claude Code, Codex, OpenCode) run against the app's tools over a loopback MCP endpoint, and with `ui` the chat panel\"\nversion = \"0.1.0\"\nedition = \"2024\"\nlicense = \"MIT OR Apache-2.0\"\nrust-version = \"1.95\"\nrepository = \"https://github.com/storytold/craft-libs\"\n\n[lints.rust]\nunsafe_code = \"forbid\"\n\n[lints.rust.unexpected_cfgs]\nlevel = \"warn\"\ncheck-cfg = [\"cfg(craft_pdf_unicode_fixtures)\"]\n\n[lints.cargo]\nunused_workspace_dependencies = \"allow\"\n\n[lints.clippy]\ncognitive_complexity = \"deny\"\ntoo_many_arguments = \"deny\"\nwildcard_imports = \"deny\"\ndbg_macro = \"warn\"\ntodo = \"warn\"\n\n[features]\ndefault = []\nui = [\"dep:craft-ui\", \"dep:egui\", \"dep:craft-theme\"]\n\n[dependencies]\nlog = \"0.4\"\nserde_json = \"1\"\n\n[dependencies.craft-mcp]\npath = \"crates/mcp\"\n\n[dependencies.craft-jsonrpc]\npath = \"crates/jsonrpc\"\n\n[dependencies.craft-theme]\noptional = true\npath = \"crates/theme\"\n\n[dependencies.craft-ui]\noptional = true\npath = \"crates/ui\"\n\n[dependencies.egui]\noptional = true\nversion = \"0.37\"\ndefault-features = false\n\n[dependencies.serde]\nversion = \"1\"\nfeatures = [\"derive\"]\n\n[target.\"cfg(not(target_arch = \\\"wasm32\\\"))\".dependencies]\nbase64 = \"0.23\"\ngetrandom = \"0.4\"\n\n[dev-dependencies.craft-ui]\nfeatures = [\"testing\"]\npath = \"crates/ui\"\n",
+        "dest": "cargo/vendor/craft-agent",
+        "dest-filename": "Cargo.toml"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": null, \"files\": {}}",
+        "dest": "cargo/vendor/craft-agent",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "shell",
+        "commands": [
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/appkit\" \"cargo/vendor/craft-appkit\""
         ]
     },
     {
@@ -1468,7 +1486,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/atomic\" \"cargo/vendor/craft-atomic\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/atomic\" \"cargo/vendor/craft-atomic\""
         ]
     },
     {
@@ -1486,7 +1504,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/automation\" \"cargo/vendor/craft-automation\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/automation\" \"cargo/vendor/craft-automation\""
         ]
     },
     {
@@ -1504,7 +1522,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/behavior\" \"cargo/vendor/craft-behavior\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/behavior\" \"cargo/vendor/craft-behavior\""
         ]
     },
     {
@@ -1522,7 +1540,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/cloud-ui\" \"cargo/vendor/craft-cloud-ui\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/cloud-ui\" \"cargo/vendor/craft-cloud-ui\""
         ]
     },
     {
@@ -1540,7 +1558,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/codepage\" \"cargo/vendor/craft-codepage\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/codepage\" \"cargo/vendor/craft-codepage\""
         ]
     },
     {
@@ -1558,7 +1576,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/control\" \"cargo/vendor/craft-control\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/control\" \"cargo/vendor/craft-control\""
         ]
     },
     {
@@ -1576,7 +1594,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/control-protocol\" \"cargo/vendor/craft-control-protocol\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/control-protocol\" \"cargo/vendor/craft-control-protocol\""
         ]
     },
     {
@@ -1594,7 +1612,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/dialogs\" \"cargo/vendor/craft-dialogs\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/dialogs\" \"cargo/vendor/craft-dialogs\""
         ]
     },
     {
@@ -1612,7 +1630,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/docpath\" \"cargo/vendor/craft-docpath\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/docpath\" \"cargo/vendor/craft-docpath\""
         ]
     },
     {
@@ -1630,7 +1648,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/font-catalog\" \"cargo/vendor/craft-font-catalog\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/font-catalog\" \"cargo/vendor/craft-font-catalog\""
         ]
     },
     {
@@ -1648,7 +1666,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/font-os-fontconfig\" \"cargo/vendor/craft-font-os-fontconfig\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/font-os-fontconfig\" \"cargo/vendor/craft-font-os-fontconfig\""
         ]
     },
     {
@@ -1666,7 +1684,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/font-os-windows\" \"cargo/vendor/craft-font-os-windows\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/font-os-windows\" \"cargo/vendor/craft-font-os-windows\""
         ]
     },
     {
@@ -1684,7 +1702,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/fonts-build\" \"cargo/vendor/craft-fonts-build\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/fonts-build\" \"cargo/vendor/craft-fonts-build\""
         ]
     },
     {
@@ -1702,7 +1720,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/geom\" \"cargo/vendor/craft-geom\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/geom\" \"cargo/vendor/craft-geom\""
         ]
     },
     {
@@ -1720,7 +1738,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/host\" \"cargo/vendor/craft-host\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/host\" \"cargo/vendor/craft-host\""
         ]
     },
     {
@@ -1738,7 +1756,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/i18n\" \"cargo/vendor/craft-i18n\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/i18n\" \"cargo/vendor/craft-i18n\""
         ]
     },
     {
@@ -1756,7 +1774,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/jpeg\" \"cargo/vendor/craft-jpeg\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/jpeg\" \"cargo/vendor/craft-jpeg\""
         ]
     },
     {
@@ -1774,7 +1792,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/jsonrpc\" \"cargo/vendor/craft-jsonrpc\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/jsonrpc\" \"cargo/vendor/craft-jsonrpc\""
         ]
     },
     {
@@ -1792,7 +1810,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/keymap\" \"cargo/vendor/craft-keymap\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/keymap\" \"cargo/vendor/craft-keymap\""
         ]
     },
     {
@@ -1810,7 +1828,25 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/mcp-server\" \"cargo/vendor/craft-mcp-server\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/mcp\" \"cargo/vendor/craft-mcp\""
+        ]
+    },
+    {
+        "type": "inline",
+        "contents": "[package]\nname = \"craft-mcp\"\ndescription = \"Transport-independent MCP server initialization and tool envelopes\"\nversion = \"0.1.0\"\nedition = \"2024\"\nlicense = \"MIT OR Apache-2.0\"\nrust-version = \"1.95\"\nrepository = \"https://github.com/storytold/craft-libs\"\n\n[lints.rust]\nunsafe_code = \"forbid\"\n\n[lints.rust.unexpected_cfgs]\nlevel = \"warn\"\ncheck-cfg = [\"cfg(craft_pdf_unicode_fixtures)\"]\n\n[lints.cargo]\nunused_workspace_dependencies = \"allow\"\n\n[lints.clippy]\ncognitive_complexity = \"deny\"\ntoo_many_arguments = \"deny\"\nwildcard_imports = \"deny\"\ndbg_macro = \"warn\"\ntodo = \"warn\"\n\n[dependencies]\nserde_json = \"1\"\n\n[dependencies.craft-jsonrpc]\npath = \"crates/jsonrpc\"\n",
+        "dest": "cargo/vendor/craft-mcp",
+        "dest-filename": "Cargo.toml"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": null, \"files\": {}}",
+        "dest": "cargo/vendor/craft-mcp",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "shell",
+        "commands": [
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/mcp-server\" \"cargo/vendor/craft-mcp-server\""
         ]
     },
     {
@@ -1828,7 +1864,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/menu\" \"cargo/vendor/craft-menu\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/menu\" \"cargo/vendor/craft-menu\""
         ]
     },
     {
@@ -1846,7 +1882,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/mesh\" \"cargo/vendor/craft-mesh\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/mesh\" \"cargo/vendor/craft-mesh\""
         ]
     },
     {
@@ -1864,7 +1900,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/pathops\" \"cargo/vendor/craft-pathops\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/pathops\" \"cargo/vendor/craft-pathops\""
         ]
     },
     {
@@ -1882,7 +1918,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/pdf\" \"cargo/vendor/craft-pdf\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/pdf\" \"cargo/vendor/craft-pdf\""
         ]
     },
     {
@@ -1900,7 +1936,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/platform\" \"cargo/vendor/craft-platform\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/platform\" \"cargo/vendor/craft-platform\""
         ]
     },
     {
@@ -1918,7 +1954,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/png\" \"cargo/vendor/craft-png\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/png\" \"cargo/vendor/craft-png\""
         ]
     },
     {
@@ -1936,7 +1972,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/quit\" \"cargo/vendor/craft-quit\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/quit\" \"cargo/vendor/craft-quit\""
         ]
     },
     {
@@ -1954,7 +1990,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/settings\" \"cargo/vendor/craft-settings\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/settings\" \"cargo/vendor/craft-settings\""
         ]
     },
     {
@@ -1972,7 +2008,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/sniff\" \"cargo/vendor/craft-sniff\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/sniff\" \"cargo/vendor/craft-sniff\""
         ]
     },
     {
@@ -1990,7 +2026,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/svg\" \"cargo/vendor/craft-svg\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/svg\" \"cargo/vendor/craft-svg\""
         ]
     },
     {
@@ -2008,7 +2044,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/texture\" \"cargo/vendor/craft-texture\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/texture\" \"cargo/vendor/craft-texture\""
         ]
     },
     {
@@ -2026,7 +2062,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/theme\" \"cargo/vendor/craft-theme\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/theme\" \"cargo/vendor/craft-theme\""
         ]
     },
     {
@@ -2044,7 +2080,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/theme-store\" \"cargo/vendor/craft-theme-store\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/theme-store\" \"cargo/vendor/craft-theme-store\""
         ]
     },
     {
@@ -2062,7 +2098,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/tracked\" \"cargo/vendor/craft-tracked\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/tracked\" \"cargo/vendor/craft-tracked\""
         ]
     },
     {
@@ -2080,7 +2116,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/ui\" \"cargo/vendor/craft-ui\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/ui\" \"cargo/vendor/craft-ui\""
         ]
     },
     {
@@ -2098,7 +2134,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/ui-canvas\" \"cargo/vendor/craft-ui-canvas\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/ui-canvas\" \"cargo/vendor/craft-ui-canvas\""
         ]
     },
     {
@@ -2116,7 +2152,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/ui-contract\" \"cargo/vendor/craft-ui-contract\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/ui-contract\" \"cargo/vendor/craft-ui-contract\""
         ]
     },
     {
@@ -2134,7 +2170,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/ui-macros\" \"cargo/vendor/craft-ui-macros\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/ui-macros\" \"cargo/vendor/craft-ui-macros\""
         ]
     },
     {
@@ -2152,7 +2188,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/ui-panels\" \"cargo/vendor/craft-ui-panels\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/ui-panels\" \"cargo/vendor/craft-ui-panels\""
         ]
     },
     {
@@ -2170,7 +2206,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/ui-patterns\" \"cargo/vendor/craft-ui-patterns\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/ui-patterns\" \"cargo/vendor/craft-ui-patterns\""
         ]
     },
     {
@@ -2188,7 +2224,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/ui-shell\" \"cargo/vendor/craft-ui-shell\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/ui-shell\" \"cargo/vendor/craft-ui-shell\""
         ]
     },
     {
@@ -2206,7 +2242,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/ui-widgets\" \"cargo/vendor/craft-ui-widgets\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/ui-widgets\" \"cargo/vendor/craft-ui-widgets\""
         ]
     },
     {
@@ -2224,7 +2260,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/update\" \"cargo/vendor/craft-update\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/update\" \"cargo/vendor/craft-update\""
         ]
     },
     {
@@ -2242,7 +2278,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/wasm\" \"cargo/vendor/craft-wasm\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/wasm\" \"cargo/vendor/craft-wasm\""
         ]
     },
     {
@@ -2260,7 +2296,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/win32\" \"cargo/vendor/craft-win32\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/win32\" \"cargo/vendor/craft-win32\""
         ]
     },
     {
@@ -2278,7 +2314,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/window\" \"cargo/vendor/craft-window\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/window\" \"cargo/vendor/craft-window\""
         ]
     },
     {
@@ -2296,7 +2332,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/xml\" \"cargo/vendor/craft-xml\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/xml\" \"cargo/vendor/craft-xml\""
         ]
     },
     {
@@ -2314,7 +2350,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-c5da8ea/crates/zip\" \"cargo/vendor/craft-zip\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/craft-libs-6aa9675/crates/zip\" \"cargo/vendor/craft-zip\""
         ]
     },
     {
@@ -10142,7 +10178,7 @@
     },
     {
         "type": "inline",
-        "contents": "[source.vendored-sources]\ndirectory = \"cargo/vendor\"\n\n[source.crates-io]\nreplace-with = \"vendored-sources\"\n\n[source.\"https://github.com/storytold/craft-libs\"]\ngit = \"https://github.com/storytold/craft-libs\"\nreplace-with = \"vendored-sources\"\nrev = \"c5da8ea10152b741b3bd031f49c278729cc8e83c\"\n\n[source.\"https://github.com/storytold/egui\"]\ngit = \"https://github.com/storytold/egui\"\nreplace-with = \"vendored-sources\"\nrev = \"600b52a40c0198f45567e3768eb359182aae7675\"\n\n[source.\"https://github.com/storytold/winit\"]\ngit = \"https://github.com/storytold/winit\"\nreplace-with = \"vendored-sources\"\nrev = \"60d49bec0ab21a0f085dd0f89587771d42fdeda4\"\n",
+        "contents": "[source.vendored-sources]\ndirectory = \"cargo/vendor\"\n\n[source.crates-io]\nreplace-with = \"vendored-sources\"\n\n[source.\"https://github.com/storytold/craft-libs\"]\ngit = \"https://github.com/storytold/craft-libs\"\nreplace-with = \"vendored-sources\"\nrev = \"6aa9675af2bbf9c8f298ac32424adec61f7aba6d\"\n\n[source.\"https://github.com/storytold/egui\"]\ngit = \"https://github.com/storytold/egui\"\nreplace-with = \"vendored-sources\"\nrev = \"600b52a40c0198f45567e3768eb359182aae7675\"\n\n[source.\"https://github.com/storytold/winit\"]\ngit = \"https://github.com/storytold/winit\"\nreplace-with = \"vendored-sources\"\nrev = \"60d49bec0ab21a0f085dd0f89587771d42fdeda4\"\n",
         "dest": "cargo",
         "dest-filename": "config"
     }

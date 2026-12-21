@@ -5,6 +5,7 @@
 // it, and closing one can't take the slicer down with it.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod agent;
 mod app;
 mod bench;
 mod fdm;
@@ -54,7 +55,8 @@ Options:
   --find <text>             Start with this text in the search box of the print settings
   --fold <cards>            Fold these cards of the side panels, by name, with commas: plates,objects,placement,model,...
   --window <name>           Open a window: printer, material, send, note, mixes, lists, update,
-                            update-prompt (the offer of a made-up newer release), about, shortcuts
+                            update-prompt (the offer of a made-up newer release), about, shortcuts,
+                            preferences (preferences:agent for its Agent page), agent (the panel)
   --scheme <name>           Colour the preview by this (Feature, Speed, Flow, Layer height, Filament...)
   --demo-paint              Paint the front of the model with the second filament, or the first mix
   --demo-mixes              Add the 50/50 mixed filaments

@@ -116,15 +116,14 @@ mod tests {
 
     #[test]
     fn lookup_translates_and_falls_back() {
-        set_language("de");
-        assert_eq!(tr("Delete"), "Löschen");
-        assert_eq!(tr("Something nobody translated"), "Something nobody translated");
-        set_language("fr");
-        assert_eq!(tr("Delete"), "Supprimer");
-        set_language("es");
-        assert_eq!(tr("Delete"), "Eliminar");
-        set_language("en");
-        assert_eq!(tr("Delete"), "Delete");
+        // Each language asked for by itself: other tests run at the same time and may change
+        // the language the window shows.
+        let t = |code: &str, text: &'static str| I18N.t(I18N.from_code(code).unwrap(), text).to_owned();
+        assert_eq!(t("de", "Delete"), "Löschen");
+        assert_eq!(t("de", "Something nobody translated"), "Something nobody translated");
+        assert_eq!(t("fr", "Delete"), "Supprimer");
+        assert_eq!(t("es", "Delete"), "Eliminar");
+        assert_eq!(t("en", "Delete"), "Delete");
     }
 
     #[test]
@@ -150,7 +149,7 @@ mod tests {
         // so nothing quietly stays English in a translated window.
         let table = table();
         let mut missing = Vec::new();
-        for file in ["mod", "top", "panels", "dock", "view", "settings", "preview", "actions", "frame", "plugins"] {
+        for file in ["mod", "top", "panels", "dock", "view", "settings", "preview", "actions", "frame", "plugins", "preferences", "agent"] {
             let src = std::fs::read_to_string(format!("{}/src/app/{file}.rs", env!("CARGO_MANIFEST_DIR"))).unwrap();
             let mut rest = src.as_str();
             while let Some(i) = rest.find("i18n::tr(\"") {

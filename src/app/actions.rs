@@ -1219,10 +1219,21 @@ impl App {
     }
 
     pub(super) fn export_resin_to(&mut self, ctx: &egui::Context, format: ResinFormat, path: PathBuf) {
-        let (Some(res), Some(job)) = (self.resin_result.clone(), self.resin_job.clone()) else {
+        self.export_resin_variant(ctx, format, None, path);
+    }
+
+    /// Save the resin print; `variant` names the Anycubic file kind (`pm5s`) when it should differ
+    /// from the printer's own, which the Anycubic writer otherwise follows.
+    pub(super) fn export_resin_variant(&mut self, ctx: &egui::Context, format: ResinFormat, variant: Option<String>, path: PathBuf) {
+        let (Some(res), Some(mut job)) = (self.resin_result.clone(), self.resin_job.clone()) else {
             self.toast(ctx, ToastKind::Info, crate::i18n::tr("Slice the plate first."));
             return;
         };
+        if let Some(v) = variant.filter(|v| *v != job.printer.format) {
+            let mut other = (*job).clone();
+            other.printer.format = v;
+            job = Arc::new(other);
+        }
         let tint = self.resin_mat.color;
         self.spawn_job("Saving", move |progress| {
             let thumb = project::render_thumbnail(&[job.solid.clone()], 400, 300, tint);
@@ -1468,6 +1479,11 @@ impl App {
             Command::TogglePreview => {
                 self.stage = if self.stage == Stage::Prepare { Stage::Preview } else { Stage::Prepare };
             }
+            Command::Preferences => self.open_preferences(None),
+            Command::ToggleAgent => {
+                self.prefs.agent.shown = !self.prefs.agent.shown;
+                self.prefs.save();
+            }
         }
     }
 
@@ -1519,6 +1535,9 @@ struct Session {
 impl App {
     /// Remember the chosen printer, material and settings for next time.
     pub fn save_session(&self) {
+        if !self.keeps_session {
+            return;
+        }
         let s = Session {
             version: SESSION_VERSION,
             resin: self.resin(),
