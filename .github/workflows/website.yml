@@ -108,9 +108,21 @@ jobs:
           printf '%s\n' "$SSH_KEY" > "$dir/key"
           printf '%s\n' "$KNOWN_HOSTS" > "$dir/known_hosts"
           chmod 600 "$dir/key" "$dir/known_hosts"
-          # The site built above goes up as it is (SKIP_BUILD), sent by rsync.
-          SKIP_BUILD=1 \
-          SSH_OPTS="-i $dir/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$dir/known_hosts -o StrictHostKeyChecking=yes" \
-            website/deploy.sh
+          # The site built above goes up as it is (SKIP_BUILD), sent by rsync. Hostinger's SSH
+          # port sometimes doesn't answer GitHub's runners for a few minutes, so a failed upload
+          # is tried again after a wait; rsync only sends what is still missing, so a retry is safe.
+          ssh_opts="-i $dir/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$dir/known_hosts -o StrictHostKeyChecking=yes -o ConnectTimeout=30"
+          for wait in 30 60 120 0; do
+            if SKIP_BUILD=1 SSH_OPTS="$ssh_opts" website/deploy.sh; then
+              break
+            fi
+            if [ "$wait" = 0 ]; then
+              rm -rf "$dir"
+              echo "::error::The upload to Hostinger failed four times."
+              exit 1
+            fi
+            echo "::warning::The upload to Hostinger failed; trying again in $wait s."
+            sleep "$wait"
+          done
           rm -rf "$dir"
           echo "hybridslicer.de now shows ${{ steps.build.outputs.version }}" >> "$GITHUB_STEP_SUMMARY"
