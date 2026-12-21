@@ -116,6 +116,16 @@ impl AgentTools for Summary {
     }
 }
 
+/// How narrow the agent panel may get. craft-agent puts the program and model pickers (at most
+/// 192 points each, 392 with the gap) and New chat on one line that doesn't wrap, so a narrower
+/// panel cuts New chat short. Measured from its words in the chosen language, plus the button's
+/// padding and the panel's margins.
+fn agent_panel_least(ui: &egui::Ui) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let label = ui.painter().layout_no_wrap(crate::i18n::tr("New chat").to_string(), font, egui::Color32::WHITE).size().x;
+    (392.0 + label + 2.0 * 14.0 + 2.0 * 10.0 + 8.0).ceil()
+}
+
 fn ids(args: &Value) -> Option<Vec<u64>> {
     args.get("objects").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).collect())
 }
@@ -139,10 +149,11 @@ impl App {
         }
         let Some(mut panel) = self.agent.panel.take() else { return };
         let mut summary = Summary(Some(self.agent_summary()));
+        let least = agent_panel_least(ui);
         egui::Panel::right("agent")
             .resizable(true)
-            .default_size(440.0)
-            .size_range(340.0..=760.0)
+            .default_size(least)
+            .size_range(least..=least.max(760.0))
             .frame(egui::Frame::new().fill(theme::ui_panel()).inner_margin(egui::Margin::same(10)))
             .show(ui, |ui| {
                 let out = AgentPanel::new(&mut panel).show(ui, &mut summary);
@@ -684,6 +695,18 @@ mod tests {
         let ctx = egui::Context::default();
         let app = App::build(&ctx, None, StartOptions { empty: true, no_session: true, ..Default::default() });
         (app, ctx)
+    }
+
+    #[test]
+    fn the_agent_panel_leaves_room_for_new_chat() {
+        // craft-agent's header needs 476 points for its pickers and New chat in English (measured
+        // in its own tests); the panel adds 10 points of margin on each side.
+        let ctx = egui::Context::default();
+        let mut least = 0.0;
+        let mut out = ctx.run_ui(Default::default(), |ui| least = agent_panel_least(ui));
+        out.textures_delta.clear();
+        assert!(least >= 476.0 + 20.0, "the panel may get narrower than its header: {least}");
+        assert!(least <= 760.0, "the least width is wider than the panel may be: {least}");
     }
 
     /// Run a tool as the agent would, waiting for the window's work when it starts some.
