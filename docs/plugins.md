@@ -186,7 +186,7 @@ Before every call the host checks the values:
 |---|---|
 | `id` | 1 to 64 characters, as for the plugin id. |
 | `title` | The heading, in capitals like the app's own (`PAUSE AT HEIGHT`). |
-| `where` | `settings`: the Plugins tab of the print settings, which shows when any plugin has a card. `object`: the right panel while preparing, after the model cards. `results`: the right panel with the sliced result. |
+| `where` | `settings`: the Plugins tab of the print settings, which shows when any plugin has a card. `object`: the right panel while preparing, after the model cards, as a card the person can fold and drag to another place or panel like the app's own; where it goes is remembered. `results`: the right panel with the sliced result. |
 | `printer` | `fdm`, `resin` or `both`. |
 | `params` | The params it shows as rows. They look and behave like the built-in settings: search, Advanced, and back to the preset's value. |
 | `dynamic` | Its items come from `hs_event` (needs `ui.card`). |

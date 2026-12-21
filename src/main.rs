@@ -52,6 +52,7 @@ Options:
   --tool <name>             Start with a tool chosen: move, rotate, scale, lay-flat, cut, paint, measure, support-point, drain-hole
   --tab <0-5>               Start on this tab of the print settings (5: Plugins, when one has values)
   --find <text>             Start with this text in the search box of the print settings
+  --fold <cards>            Fold these cards of the side panels, by name, with commas: plates,objects,placement,model,...
   --window <name>           Open a window: printer, material, send, note, mixes, lists, update,
                             update-prompt (the offer of a made-up newer release), about, shortcuts
   --scheme <name>           Colour the preview by this (Feature, Speed, Flow, Layer height, Filament...)
@@ -152,6 +153,7 @@ fn parse_args() -> Result<StartOptions, String> {
                 o.tab = Some(v.parse().map_err(|_| format!("--tab needs a number, not {v}"))?);
             }
             "--find" => o.find = Some(it.next().ok_or("--find needs a text")?),
+            "--fold" => o.fold = it.next().ok_or("--fold needs card names")?.split(',').map(|s| s.trim().to_string()).collect(),
             "--window" => o.window = Some(it.next().ok_or("--window needs a name")?),
             "--scheme" => o.scheme = Some(it.next().ok_or("--scheme needs a name")?),
             "--demo-paint" => o.demo_paint = true,

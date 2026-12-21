@@ -457,6 +457,8 @@ pub struct StartOptions {
     pub tool: Option<String>,
     pub tab: Option<usize>,
     pub find: Option<String>,
+    /// Cards of the side panels to fold, by their saved names.
+    pub fold: Vec<String>,
     pub window: Option<String>,
     pub scheme: Option<String>,
     pub demo_paint: bool,
@@ -746,6 +748,9 @@ impl App {
         }
         if let Some(f) = &opts.find {
             self.settings_filter = f.clone();
+        }
+        if !opts.fold.is_empty() {
+            self.layout.fold(&opts.fold);
         }
         if let Some(s) = &opts.scheme {
             if let Some(c) = ColorScheme::ALL.iter().find(|c| c.label().to_lowercase() == s.to_lowercase()) {

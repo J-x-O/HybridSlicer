@@ -498,6 +498,39 @@ impl App {
         Ok(())
     }
 
+    /// Puts every card a plugin adds next to the model tools into the side panels, at the end
+    /// of the right one, so it can be folded and moved like the app's own cards.
+    pub(super) fn dock_plugin_cards(&mut self) {
+        for p in &self.plugins.plugins {
+            for c in p.manifest.contributes.cards.iter().filter(|c| c.place == Place::Object) {
+                let sec = super::dock::Section::plugin(p.id(), &c.id);
+                if !self.layout.left.contains(&sec) && !self.layout.right.contains(&sec) {
+                    self.layout.right.push(sec);
+                }
+            }
+        }
+    }
+
+    /// The plugin and its card behind a docked card, if that plugin is on and the card shows
+    /// for this kind of printer.
+    pub(super) fn docked_plugin_card(&self, sec: &super::dock::Section) -> Option<(Arc<Plugin>, Card)> {
+        let resin = self.resin();
+        self.plugins.plugins.iter().find_map(|p| {
+            let c = p.manifest.contributes.cards.iter().find(|c| c.place == Place::Object && c.printer.shows(resin) && super::dock::Section::plugin(p.id(), &c.id) == *sec)?;
+            Some((Arc::clone(p), c.clone()))
+        })
+    }
+
+    /// What a docked plugin card holds; its title is on the card's own bar.
+    pub(super) fn plugin_card_body(&mut self, ui: &mut egui::Ui, sec: &super::dock::Section) {
+        let Some((p, c)) = self.docked_plugin_card(sec) else { return };
+        if c.dynamic {
+            self.dynamic_card(ui, &p, &c, false);
+        } else {
+            self.plugin_param_card(ui, &p, &c, false);
+        }
+    }
+
     /// The cards plugins add at `place` for this kind of printer, `width` wide in the right
     /// panel. Cards in the print settings that only show params are drawn by the Plugins tab.
     pub(super) fn plugin_cards_at(&mut self, ui: &mut egui::Ui, place: Place, width: f32) -> usize {
@@ -511,7 +544,7 @@ impl App {
             .collect();
         for (p, c) in &cards {
             if place == Place::Settings {
-                self.dynamic_card(ui, p, c);
+                self.dynamic_card(ui, p, c, true);
                 continue;
             }
             // In the right panel a card gets the same frame as the cards around it.
@@ -522,20 +555,22 @@ impl App {
                 ui.set_min_width(inner);
                 ui.set_max_width(inner);
                 if c.dynamic {
-                    self.dynamic_card(ui, p, c);
+                    self.dynamic_card(ui, p, c, true);
                 } else {
-                    self.plugin_param_card(ui, p, c);
+                    self.plugin_param_card(ui, p, c, true);
                 }
             });
         }
         cards.len()
     }
 
-    /// A card whose items come from the plugin.
-    fn dynamic_card(&mut self, ui: &mut egui::Ui, p: &Arc<Plugin>, c: &Card) {
+    /// A card whose items come from the plugin, under its title when `heading` is set.
+    fn dynamic_card(&mut self, ui: &mut egui::Ui, p: &Arc<Plugin>, c: &Card, heading: bool) {
         let key = (p.id().to_owned(), c.id.clone());
         let m = &p.manifest;
-        section(ui, m.tr(&c.title));
+        if heading {
+            section(ui, m.tr(&c.title));
+        }
         let mut s = self.plugin_cards.remove(&key).unwrap_or_default();
         let mut events = Vec::new();
         if !s.opened {

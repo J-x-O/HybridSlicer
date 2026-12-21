@@ -627,7 +627,7 @@ A **plugin** adds something to HybridSlicer without a new version of it: for exa
 
 **Plugins › Manage plugins…** lists what is installed, with what kind of plugin each one is, and removes plugins. It also lists any plugin files that didn't load, with the reason. **Plugins › Reload plugins** reads the plugins folder again after you copied files into it by hand.
 
-![Plugins › Manage plugins… with six plugins installed](manual/images/fdm-plugins-manage.png)
+![Plugins › Manage plugins… with seven plugins installed](manual/images/fdm-plugins-manage.png)
 
 Start with `--no-plugins` to run without any of them, for example to see whether a plugin causes a problem.
 
@@ -651,6 +651,10 @@ Plugins change the printer instructions only when you turn them on: with none tu
 - **File formats.** For filament prints, type a file name with the plugin's ending in **Save G-code…**. For resin prints, pick the format in the list under SAVE IT. `--export` uses it too.
 - **Models.** A plugin that makes models puts an entry in the **Add** menu. A plugin that changes a model puts one in the model's right-click menu and in the **Plugins** menu. One with values asks for them first, and **Undo** takes the change back.
 - **Cards, menu items and buttons.** A card beside the model or under the sliced result, items in the **Add**, **Calibrate** or **Plugins** menu (each plugin's own items are under its name), and buttons below the plate's toolbar. What such a card or button does, it does through the commands you agreed to when installing it, and **Undo** takes back what it changed on the plate in one step.
+
+A plugin's card beside the model starts at the bottom of the right panel. Like the app's own cards, click its title to fold it, and drag it by the title to another place or to the left panel. Where it sits is remembered, even while the plugin is turned off.
+
+![The cube maker example's card in the right panel, below the folded cards](manual/images/fdm-plugin-card.png)
 
 ## Writing a plugin
 
@@ -753,4 +757,4 @@ Run `hybridslicer --help` for every option. Useful ones:
 - `--mcp` runs the program as an MCP server for AI agents, with no window (see [Use with AI agents](#use-with-ai-agents-mcp)).
 - `--no-plugins` starts without any plugins; `--plugins <folder>` also loads the plugins in a folder for this run; `--plugin-check <file.wasm>` checks a plugin and prints a report; `--plugin-run <file.wasm> --plugin-params '{"height": 12}'` uses a plugin for one run without installing it (see [Plugins](#plugins)).
 - `HYBRIDSLICER_TITLEBAR=system` (or `=app`) chooses who draws the title bar for one run, whatever the setting says.
-- `--screenshot file.png` saves a picture of the window; with `--tool`, `--tab`, `--window`, `--scheme`, `--demo-paint` and `--demo-mixes` it can open the tool, tab or window you want, which is how the pictures in this manual were made.
+- `--screenshot file.png` saves a picture of the window; with `--tool`, `--tab`, `--window`, `--fold`, `--scheme`, `--demo-paint` and `--demo-mixes` it can open the tool, tab or window you want and fold cards, which is how the pictures in this manual were made.
