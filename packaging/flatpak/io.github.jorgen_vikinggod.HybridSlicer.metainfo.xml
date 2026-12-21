@@ -67,6 +67,12 @@
     <display_length compare="ge">1000</display_length>
   </requires>
   <releases>
+    <release version="0.33.1" date="2026-12-21">
+      <description>
+        <p>Cards that plugins add beside the model now fold and move like the program's own cards, and their place is remembered. The pictures in the manual are up to date. Printer instructions are the same as in 0.33.0.</p>
+      </description>
+      <url>https://github.com/Jorgen-VikingGod/HybridSlicer/releases/tag/v0.33.1</url>
+    </release>
     <release version="0.33.0" date="2026-12-20">
       <description>
         <p>Plugins: small add-ons, one file each, that run in a sandbox and work on every system. They can change the G-code or each layer's lines, change resin layers' exposure and lift, make or change models, write file formats of their own, and add cards, menu items and buttons to the window. Plugins with values get a card in the new Plugins tab of the print settings, and their values are saved with the print settings. AI agents can check plugins and slice with them over MCP. Printer instructions change only when a plugin is turned on.</p>
