@@ -213,12 +213,15 @@ fn plugin_tab(
     cards: &[(std::sync::Arc<crate::plugins::Plugin>, crate::plugins::manifest::Card)],
     uses: &mut std::collections::BTreeMap<String, crate::profiles::PluginUse>,
     base: &std::collections::BTreeMap<String, crate::profiles::PluginUse>,
+    heading: bool,
 ) {
     use crate::plugins::manifest::ParamType;
     use serde_json::Value;
     for (p, card) in cards {
         let m = &p.manifest;
-        group(ui, r, m.tr(&card.title));
+        if heading {
+            group(ui, r, m.tr(&card.title));
+        }
         let id = m.id.clone();
         let before = uses.get(&id).cloned().unwrap_or_default();
         let b = base.get(&id).cloned().unwrap_or_default();
@@ -356,7 +359,7 @@ impl App {
         }
         if !cards.is_empty() && (searching || self.settings_tab == built_in) {
             let (uses, base) = if self.resin() { (&mut self.resin_process.plugins, &self.resin_process_base.plugins) } else { (&mut self.fdm_process.plugins, &self.fdm_process_base.plugins) };
-            plugin_tab(ui, &mut rows, &cards, uses, base);
+            plugin_tab(ui, &mut rows, &cards, uses, base, true);
         }
         let mut drawn = 0;
         if dynamic_cards && !searching && self.settings_tab == built_in {
@@ -370,10 +373,10 @@ impl App {
 
     /// A card of a plugin's params outside the print settings (beside the model or the result).
     /// The values are still the print's, as in the Plugins tab.
-    pub(super) fn plugin_param_card(&mut self, ui: &mut egui::Ui, p: &std::sync::Arc<crate::plugins::Plugin>, card: &crate::plugins::manifest::Card) {
+    pub(super) fn plugin_param_card(&mut self, ui: &mut egui::Ui, p: &std::sync::Arc<crate::plugins::Plugin>, card: &crate::plugins::manifest::Card, heading: bool) {
         let mut rows = Rows { filter: String::new(), advanced: self.advanced, shown: 0, pending: None, filaments: self.filaments.len() };
         let (uses, base) = if self.resin() { (&mut self.resin_process.plugins, &self.resin_process_base.plugins) } else { (&mut self.fdm_process.plugins, &self.fdm_process_base.plugins) };
-        plugin_tab(ui, &mut rows, &[(std::sync::Arc::clone(p), card.clone())], uses, base);
+        plugin_tab(ui, &mut rows, &[(std::sync::Arc::clone(p), card.clone())], uses, base, heading);
     }
 
     pub fn fdm_choices(&mut self, ui: &mut egui::Ui) {

@@ -166,7 +166,8 @@ Craft apps.
   network, the same file on every system. Install one from *Plugins › Install plugin…* or by dropping it on the window.
 - Plugins can change the G-code (a pause at a height), each layer's lines before the G-code is written,
   or each resin layer's exposure and lift; make models or change the selected one; write file formats of their
-  own; and add cards, menu items and toolbar buttons. Their values are saved with the print settings.
+  own; and add cards, menu items and toolbar buttons. Their cards fold and move like the app's own, and their
+  values are saved with the print settings.
 - Write your own from `plugins/template`, with the Rust library in `plugins/sdk`, eight examples and the contract
   in [docs/plugins.md](docs/plugins.md). AI agents get their own notes in `plugins/AGENTS.md`.
 

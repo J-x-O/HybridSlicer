@@ -1,13 +1,14 @@
 //! The two side panels as stacks of cards. Each card can be folded, dragged by
 //! its title to another place or the other panel, or moved from its menu. The
-//! arrangement is remembered between sessions.
+//! arrangement is remembered between sessions. Cards that plugins add next to
+//! the model tools are cards here too.
 
 use super::theme::*;
 use super::*;
 use egui::{Align2, Color32, FontId, Id, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Section {
     Machine,
     PrintSettings,
@@ -20,6 +21,9 @@ pub enum Section {
     DrainHoles,
     Orient,
     Supports,
+    /// A card a plugin adds, by its saved name (`plugin:<plugin id>:<card id>`). It stays in
+    /// the layout while the plugin is off, so it comes back where it was.
+    Plugin(std::sync::Arc<str>),
 }
 
 impl Section {
@@ -37,7 +41,7 @@ impl Section {
         Section::Supports,
     ];
 
-    pub fn title(self) -> &'static str {
+    pub fn title(&self) -> &'static str {
         match self {
             Section::Machine => "PRINTER AND MATERIAL",
             Section::PrintSettings => "PRINT SETTINGS",
@@ -50,11 +54,12 @@ impl Section {
             Section::DrainHoles => "DRAIN HOLES",
             Section::Orient => "ORIENT",
             Section::Supports => "SUPPORTS",
+            Section::Plugin(_) => "",
         }
     }
 
     /// Stable names for saving, so renaming a title never loses a layout.
-    fn key(self) -> &'static str {
+    fn key(&self) -> &str {
         match self {
             Section::Machine => "machine",
             Section::PrintSettings => "print_settings",
@@ -67,15 +72,24 @@ impl Section {
             Section::DrainHoles => "drain_holes",
             Section::Orient => "orient",
             Section::Supports => "supports",
+            Section::Plugin(k) => k,
         }
     }
 
     fn from_key(k: &str) -> Option<Section> {
+        if k.starts_with("plugin:") {
+            return Some(Section::Plugin(k.into()));
+        }
         Section::ALL.into_iter().find(|s| s.key() == k)
     }
 
+    /// The card a plugin adds, under its saved name.
+    pub fn plugin(plugin: &str, card: &str) -> Section {
+        Section::Plugin(format!("plugin:{plugin}:{card}").into())
+    }
+
     /// Shown in this printer type and stage?
-    fn applies(self, resin: bool, stage: Stage) -> bool {
+    fn applies(&self, resin: bool, stage: Stage) -> bool {
         let prepare = stage == Stage::Prepare;
         match self {
             Section::Machine | Section::PrintSettings => true,
@@ -146,7 +160,7 @@ impl DockLayout {
                     if seen.contains(s) {
                         false
                     } else {
-                        seen.push(*s);
+                        seen.push(s.clone());
                         true
                     }
                 })
@@ -192,6 +206,15 @@ impl DockLayout {
         list.insert(at.min(list.len()), sec);
     }
 
+    /// Folds the cards with these saved names; unknown names are left out.
+    pub fn fold(&mut self, names: &[String]) {
+        for sec in names.iter().filter_map(|n| Section::from_key(n)) {
+            if !self.folded.contains(&sec) {
+                self.folded.push(sec);
+            }
+        }
+    }
+
     fn toggle_fold(&mut self, sec: Section) {
         if let Some(i) = self.folded.iter().position(|s| *s == sec) {
             self.folded.remove(i);
@@ -213,6 +236,7 @@ impl App {
     /// The narrowest widths are the ones at which every card's widest row
     /// still fits, so no card pushes out wider than the others.
     pub fn dock_panels(&mut self, ui: &mut egui::Ui) {
+        self.dock_plugin_cards();
         egui::Panel::left("dock_left")
             .default_size(360.0)
             .size_range(360.0..=520.0)
@@ -261,17 +285,13 @@ impl App {
                 let list = if left { self.layout.left.clone() } else { self.layout.right.clone() };
                 let resin = self.resin();
                 for (i, sec) in list.iter().enumerate() {
-                    if !sec.applies(resin, self.stage) {
+                    if !sec.applies(resin, self.stage) || (matches!(sec, Section::Plugin(_)) && self.docked_plugin_card(sec).is_none()) {
                         continue;
                     }
-                    let rect = self.card(ui, *sec, left, i, list.len(), card_width, &mut actions);
+                    let rect = self.card(ui, sec.clone(), left, i, list.len(), card_width, &mut actions);
                     card_rects.push((i, rect));
                 }
-                let mut plugin_cards = 0;
-                if !left && self.stage == Stage::Prepare {
-                    plugin_cards = self.plugin_cards_at(ui, crate::plugins::manifest::Place::Object, card_width);
-                }
-                if card_rects.is_empty() && plugin_cards == 0 && !(!left && self.stage == Stage::Preview) {
+                if card_rects.is_empty() && !(!left && self.stage == Stage::Preview) {
                     ui.add_space(20.0);
                     ui.label(RichText::new(crate::i18n::tr("Drag a section here by its title.")).color(ui_faint()));
                 }
@@ -300,7 +320,7 @@ impl App {
                     Stroke::new(3.0, accent),
                 );
                 if ctx.input(|i| i.pointer.any_released()) {
-                    actions.push(CardAction::Move { sec: *payload, to_left: left, index });
+                    actions.push(CardAction::Move { sec: (*payload).clone(), to_left: left, index });
                     egui::DragAndDrop::clear_payload(&ctx);
                 }
             }
@@ -326,6 +346,10 @@ impl App {
         let ctx = ui.ctx().clone();
         let folded = self.layout.folded.contains(&sec);
         let dragging_me = egui::DragAndDrop::payload::<Section>(&ctx).map(|p| *p == sec).unwrap_or(false);
+        let title = match &sec {
+            Section::Plugin(_) => self.docked_plugin_card(&sec).map(|(p, c)| p.manifest.tr(&c.title).to_string()).unwrap_or_default(),
+            s => crate::i18n::tr(s.title()).to_string(),
+        };
         let frame = egui::Frame::new()
             .fill(if dragging_me { ui_panel_2() } else { ui_card() })
             .stroke(Stroke::new(1.0, if dragging_me { self.accent() } else { ui_card_line() }))
@@ -350,7 +374,7 @@ impl App {
             painter.text(
                 Pos2::new(bar.left() + 14.0, bar.center().y),
                 Align2::LEFT_CENTER,
-                crate::i18n::tr(sec.title()),
+                &title,
                 FontId::proportional(11.5),
                 if hovered { ui_text() } else { ui_dim() },
             );
@@ -366,20 +390,20 @@ impl App {
                 ctx.set_cursor_icon(egui::CursorIcon::Grab);
             }
             if bar_resp.drag_started() {
-                egui::DragAndDrop::set_payload(&ctx, sec);
+                egui::DragAndDrop::set_payload(&ctx, sec.clone());
             }
             if bar_resp.dragged() {
                 ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
                 if let Some(p) = ctx.input(|i| i.pointer.hover_pos()) {
                     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::unique("dock_ghost")));
-                    let galley = painter.layout_no_wrap(crate::i18n::tr(sec.title()).to_string(), FontId::proportional(12.0), Color32::WHITE);
+                    let galley = painter.layout_no_wrap(title.clone(), FontId::proportional(12.0), Color32::WHITE);
                     let r = Rect::from_min_size(p + Vec2::new(14.0, 6.0), galley.size() + Vec2::new(16.0, 8.0));
                     painter.rect_filled(r, 5.0, self.accent().gamma_multiply(0.9));
                     painter.galley(r.min + Vec2::new(8.0, 4.0), galley, Color32::WHITE);
                 }
             }
             if bar_resp.clicked() {
-                actions.push(CardAction::Fold(sec));
+                actions.push(CardAction::Fold(sec.clone()));
             }
             // No tooltip over the card's own menu.
             let bar_resp = if super::context::was_open(ui.ctx(), bar_resp.id) { bar_resp } else { bar_resp.on_hover_text(crate::i18n::tr("Click to fold. Drag to move it, even to the other panel. Right-click for more.")) };
@@ -395,24 +419,24 @@ impl App {
             nodes.push(row("card.other", if left { "Move to the right panel" } else { "Move to the left panel" }));
             nodes.push(craft_menu::Node::Separator);
             nodes.push(row("card.reset", "Restore default layout"));
-            match super::context::show(ui, &bar_resp, crate::i18n::tr(sec.title()), &nodes).as_ref().map(|c| c.id.as_str()) {
-                Some("card.fold") => actions.push(CardAction::Fold(sec)),
-                Some("card.up") => actions.push(CardAction::Move { sec, to_left: left, index: index - 1 }),
-                Some("card.down") => actions.push(CardAction::Move { sec, to_left: left, index: index + 2 }),
-                Some("card.other") => actions.push(CardAction::Move { sec, to_left: !left, index: usize::MAX }),
+            match super::context::show(ui, &bar_resp, &title, &nodes).as_ref().map(|c| c.id.as_str()) {
+                Some("card.fold") => actions.push(CardAction::Fold(sec.clone())),
+                Some("card.up") => actions.push(CardAction::Move { sec: sec.clone(), to_left: left, index: index - 1 }),
+                Some("card.down") => actions.push(CardAction::Move { sec: sec.clone(), to_left: left, index: index + 2 }),
+                Some("card.other") => actions.push(CardAction::Move { sec: sec.clone(), to_left: !left, index: usize::MAX }),
                 Some("card.reset") => actions.push(CardAction::Reset),
                 _ => {}
             }
             if !folded {
                 ui.add_space(2.0);
-                self.section_body(ui, sec);
+                self.section_body(ui, &sec);
             }
         });
         ui.add_space(6.0);
         response.response.rect
     }
 
-    fn section_body(&mut self, ui: &mut egui::Ui, sec: Section) {
+    fn section_body(&mut self, ui: &mut egui::Ui, sec: &Section) {
         match sec {
             Section::Machine => {
                 if self.resin() {
@@ -431,6 +455,7 @@ impl App {
             Section::DrainHoles => self.drain_section(ui),
             Section::Orient => self.orient_section(ui),
             Section::Supports => self.supports_section(ui),
+            Section::Plugin(_) => self.plugin_card_body(ui, sec),
         }
     }
 
@@ -523,6 +548,19 @@ mod tests {
         assert_eq!(fixed.left.len() + fixed.right.len(), Section::ALL.len());
         assert!(fixed.left.contains(&Section::Machine), "missing cards go back to their usual panel");
         assert_eq!(fixed.folded, vec![Section::Hollow]);
+    }
+
+    #[test]
+    fn plugin_cards_keep_their_place_and_fold() {
+        let cube = Section::plugin("cube-maker", "main");
+        let mut l = DockLayout::default();
+        l.right.push(cube.clone());
+        l.move_to(cube.clone(), true, 0);
+        l.toggle_fold(cube.clone());
+        let back = DockLayout::from_saved(&l.to_saved());
+        assert_eq!(back.left[0], cube, "kept even while the plugin is off");
+        assert_eq!(back.folded, vec![cube.clone()]);
+        assert_eq!(back.left.len() + back.right.len(), Section::ALL.len() + 1);
     }
 
     #[test]

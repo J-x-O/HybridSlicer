@@ -76,9 +76,12 @@ man resin-cut.png --resin --supports --slice --cut-view
 # The Plugins chapter, with the example plugins the tests use installed.
 mkdir -p "$HYBRIDSLICER_CONFIG/plugins"
 cp tests/fixtures/plugins/pause_at_height.wasm tests/fixtures/plugins/feature_flow.wasm tests/fixtures/plugins/numbered_gcode.wasm \
-   tests/fixtures/plugins/stair_steps.wasm tests/fixtures/plugins/subdivide.wasm tests/fixtures/plugins/big_layer_care.wasm "$HYBRIDSLICER_CONFIG/plugins/"
+   tests/fixtures/plugins/stair_steps.wasm tests/fixtures/plugins/subdivide.wasm tests/fixtures/plugins/big_layer_care.wasm \
+   tests/fixtures/plugins/cube_maker.wasm "$HYBRIDSLICER_CONFIG/plugins/"
 man fdm-plugins-tab.png --tab 5
 man fdm-plugins-manage.png --window plugins
+# The cube maker's card beside the model, with the cards above it folded so it shows.
+man fdm-plugin-card.png --fold plates,objects,placement,model,this_model
 big fdm-plugins.png --tab 5
 
 # The German website's pictures, with the program in German (docs/de/).
