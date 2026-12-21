@@ -61,6 +61,9 @@ man fdm-printer-editor.png --window printer
 man fdm-filament-editor.png --window material
 man fdm-mixes-editor.png --demo-mixes --window mixes
 man fdm-send.png --window send
+man preferences.png --window preferences
+man preferences-agent.png --window preferences:agent
+man agent-panel.png --window agent
 man fdm-preview.png --slice
 man fdm-preview-speed.png --slice --scheme Speed
 man fdm-preview-filament.png --slice --demo-mixes --demo-paint --scheme Filament

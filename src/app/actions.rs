@@ -1468,6 +1468,11 @@ impl App {
             Command::TogglePreview => {
                 self.stage = if self.stage == Stage::Prepare { Stage::Preview } else { Stage::Prepare };
             }
+            Command::Preferences => self.open_preferences(None),
+            Command::ToggleAgent => {
+                self.prefs.agent.shown = !self.prefs.agent.shown;
+                self.prefs.save();
+            }
         }
     }
 
@@ -1519,6 +1524,9 @@ struct Session {
 impl App {
     /// Remember the chosen printer, material and settings for next time.
     pub fn save_session(&self) {
+        if !self.keeps_session {
+            return;
+        }
         let s = Session {
             version: SESSION_VERSION,
             resin: self.resin(),

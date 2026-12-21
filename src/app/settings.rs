@@ -379,6 +379,31 @@ impl App {
         plugin_tab(ui, &mut rows, &[(std::sync::Arc::clone(p), card.clone())], uses, base, heading);
     }
 
+    /// Use the catalogue's filament printer `i` (the list in the panel, and the agent's choose).
+    pub fn choose_fdm_printer(&mut self, i: usize) {
+        self.fdm_printer = self.cat.fdm_printers[i].clone();
+        self.filaments.truncate((self.fdm_printer.extruders as usize).max(1));
+        self.place_new_objects();
+        self.frame_all();
+    }
+
+    /// Use the catalogue's resin printer `i`.
+    pub fn choose_resin_printer(&mut self, i: usize) {
+        self.resin_printer = self.cat.resin_printers[i].clone();
+        // A resin tested on the old printer gives way to the same resin tested on the new one.
+        if !self.resin_mat.fits(&self.resin_printer.name) {
+            if let Some(m) = self.resin_mat.for_printer(&self.cat.resins, &self.resin_printer.name) {
+                self.resin_mat = m.clone();
+            }
+        }
+        if let Some(f) = crate::resin::export::ResinFormat::from_extension(&self.resin_printer.format) {
+            self.resin_format = f;
+            self.resin_plugin_format = None;
+        }
+        self.place_new_objects();
+        self.frame_all();
+    }
+
     pub fn fdm_choices(&mut self, ui: &mut egui::Ui) {
         subheading(ui, "Printer");
         ui.horizontal(|ui| {
@@ -388,10 +413,7 @@ impl App {
             let shown = self.cat.offered("fdm_printer", &names, &current);
             let pick = maker_and_printer(ui, "fdm_printer", &names, &makers, &shown, &current);
             if let Some(i) = pick {
-                self.fdm_printer = self.cat.fdm_printers[i].clone();
-                self.filaments.truncate((self.fdm_printer.extruders as usize).max(1));
-                self.place_new_objects();
-                self.frame_all();
+                self.choose_fdm_printer(i);
             }
             if ui.button(crate::i18n::tr("Edit")).on_hover_text(crate::i18n::tr("Bed size, nozzle, retraction, start and end scripts")).clicked() {
                 self.show_printer = true;
@@ -627,19 +649,7 @@ impl App {
             let shown = self.cat.offered("resin_printer", &names, &current);
             let pick = maker_and_printer(ui, "resin_printer", &names, &makers, &shown, &current);
             if let Some(i) = pick {
-                self.resin_printer = self.cat.resin_printers[i].clone();
-                // A resin tested on the old printer gives way to the same resin tested on the new one.
-                if !self.resin_mat.fits(&self.resin_printer.name) {
-                    if let Some(m) = self.resin_mat.for_printer(&self.cat.resins, &self.resin_printer.name) {
-                        self.resin_mat = m.clone();
-                    }
-                }
-                if let Some(f) = crate::resin::export::ResinFormat::from_extension(&self.resin_printer.format) {
-                    self.resin_format = f;
-                    self.resin_plugin_format = None;
-                }
-                self.place_new_objects();
-                self.frame_all();
+                self.choose_resin_printer(i);
             }
             if ui.button(crate::i18n::tr("Edit")).on_hover_text(crate::i18n::tr("Screen size and resolution")).clicked() {
                 self.show_printer = true;

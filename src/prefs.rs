@@ -1,4 +1,5 @@
-//! Choices that belong to the person, not the project: theme, language, title bar, updates.
+//! Choices that belong to the person, not the project: theme, language, title bar, updates and
+//! the agent. Edited in File › Preferences… (`app/preferences.rs`).
 //!
 //! They live in `config.toml` in the settings folder, kept by craft-settings (atomic saves, a
 //! backup, damaged files moved aside). The older `preferences.json` there is read once, when
@@ -7,6 +8,7 @@
 use crate::app::theme::Theme;
 use craft_settings::{LegacyFile, Location, OpenOptions, Settings, SettingsStore};
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -15,6 +17,7 @@ pub struct Prefs {
     pub appearance: Appearance,
     pub general: General,
     pub updates: Updates,
+    pub agent: AgentPrefs,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -51,6 +54,62 @@ impl Default for Updates {
     }
 }
 
+/// The agent panel (View › Agent): which of the person's own agent programs it runs, and what
+/// it may do.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct AgentPrefs {
+    /// Claude Code, Codex or OpenCode, installed and signed in by the person.
+    pub program: craft_agent::CliKind,
+    /// The model the program asks for; empty for the program's own default.
+    pub model: String,
+    /// Ask before the agent reads a model file or saves a print. Changes to the plate run at once
+    /// either way, and Undo takes them back.
+    pub ask_first: bool,
+    /// The folders the agent may open models from and save prints to. `~` at the start stands
+    /// for the home folder.
+    pub folders: Vec<PathBuf>,
+    /// After a request that changed the plate, the agent looks at a picture of the window.
+    pub review: bool,
+    /// The panel is shown (View › Agent).
+    pub shown: bool,
+}
+
+impl Default for AgentPrefs {
+    fn default() -> Self {
+        Self { program: craft_agent::CliKind::ClaudeCode, model: String::new(), ask_first: true, folders: default_folders(), review: true, shown: false }
+    }
+}
+
+fn home() -> Option<PathBuf> {
+    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from)
+}
+
+/// `path` with a leading `~` read as the home folder.
+pub fn expand_home(path: &std::path::Path) -> PathBuf {
+    match (path.strip_prefix("~"), home()) {
+        (Ok(rest), Some(h)) => h.join(rest),
+        _ => path.to_path_buf(),
+    }
+}
+
+/// The person's Documents folder, or their home folder when there is none.
+fn default_folders() -> Vec<PathBuf> {
+    match home() {
+        Some(h) if h.join("Documents").is_dir() => vec![PathBuf::from("~/Documents")],
+        Some(_) => vec![PathBuf::from("~")],
+        None => Vec::new(),
+    }
+}
+
+impl AgentPrefs {
+    /// The folders that exist, as the agent's read and write roots.
+    pub fn roots(&self) -> craft_agent::Roots {
+        let there: Vec<PathBuf> = self.folders.iter().map(|f| expand_home(f)).filter(|f| f.is_dir()).collect();
+        craft_agent::Roots::new(&there, &there).unwrap_or_default()
+    }
+}
+
 impl Settings for Prefs {
     const APP_ID: &'static str = "hybridslicer";
     const SCHEMA_VERSION: u32 = 1;
@@ -72,6 +131,7 @@ fn parse_old(bytes: &[u8]) -> Result<Prefs, String> {
         appearance: Appearance { theme: old.theme, system_title_bar: false },
         general: General { language },
         updates: Updates { check_at_start: !old.no_update_check },
+        agent: AgentPrefs::default(),
     })
 }
 
@@ -165,6 +225,42 @@ mod tests {
         assert_eq!(store.get().appearance.theme, Theme::Light);
         assert_eq!(store.get().general.language, "fr");
         assert!(old.exists(), "the old file stays for an older version");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn agent_settings_round_trip_and_older_files_get_the_defaults() {
+        let dir = std::env::temp_dir().join(format!("hsc-agent-prefs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // A file of 0.33, from before the agent: the agent's part takes its defaults.
+        std::fs::write(dir.join("config.toml"), "schema_version = 1\n\n[appearance]\ntheme = \"Dark\"\n").unwrap();
+        {
+            let (store, _) = SettingsStore::<Prefs>::open_at(&dir);
+            assert_eq!(store.get().appearance.theme, Theme::Dark);
+            assert_eq!(store.get().agent, AgentPrefs::default());
+            assert!(store.get().agent.ask_first);
+        }
+        let mut p = Prefs::default();
+        p.agent.program = craft_agent::CliKind::Codex;
+        p.agent.model = "gpt-5".into();
+        p.agent.ask_first = false;
+        p.agent.folders = vec![dir.clone()];
+        {
+            let (mut store, _) = SettingsStore::<Prefs>::open_at(&dir);
+            store.set(p.clone());
+            store.flush().unwrap();
+        }
+        let (store, _) = SettingsStore::<Prefs>::open_at(&dir);
+        assert_eq!(store.get().agent, p.agent);
+        // The folder exists, so it is both a read and a write root.
+        let roots = p.agent.roots();
+        assert_eq!(roots.read().len(), 1);
+        assert_eq!(roots.write().len(), 1);
+        if let Some(h) = home() {
+            assert_eq!(expand_home(std::path::Path::new("~/Documents")), h.join("Documents"));
+        }
+        assert_eq!(expand_home(std::path::Path::new("/srv/~x")), PathBuf::from("/srv/~x"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

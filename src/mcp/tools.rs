@@ -68,7 +68,7 @@ fn number(args: &Value, key: &str) -> Option<f64> {
 }
 
 /// The entry that has this name, or the only one that contains it.
-fn pick<T: Clone>(list: &[T], wanted: Option<&str>, name: fn(&T) -> &str, what: &str) -> Result<T, String> {
+pub(crate) fn pick<T: Clone>(list: &[T], wanted: Option<&str>, name: fn(&T) -> &str, what: &str) -> Result<T, String> {
     let Some(w) = wanted else {
         return list.first().cloned().ok_or_else(|| format!("there is no {what} in the catalogue"));
     };
@@ -91,7 +91,7 @@ fn pick<T: Clone>(list: &[T], wanted: Option<&str>, name: fn(&T) -> &str, what: 
 }
 
 /// `base` with the settings in `over` changed. Names are the ones describe_settings lists.
-fn with_settings<T: Serialize + DeserializeOwned>(base: &T, over: Option<&Value>, what: &str) -> Result<T, String> {
+pub(crate) fn with_settings<T: Serialize + DeserializeOwned>(base: &T, over: Option<&Value>, what: &str) -> Result<T, String> {
     let Some(over) = over.filter(|v| !v.is_null()) else { return Ok(serde_json::from_value(serde_json::to_value(base).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?) };
     let Value::Object(over) = over else { return Err(format!("{what} must be an object of setting names and values")) };
     let mut v = serde_json::to_value(base).map_err(|e| e.to_string())?;
@@ -129,7 +129,7 @@ fn round1(v: f32) -> f64 {
     (v as f64 * 10.0).round() / 10.0
 }
 
-fn time_text(seconds: f32) -> String {
+pub(crate) fn time_text(seconds: f32) -> String {
     fdm::gcode::format_time(seconds)
 }
 

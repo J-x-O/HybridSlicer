@@ -49,7 +49,7 @@ Every file starts with a `//!` comment saying what it is for; read it first.
 | Path | What |
 | --- | --- |
 | `src/main.rs` | Command-line options (`HELP`) and start-up |
-| `src/app/` | The window: `settings.rs` (left panel, every setting row), `actions.rs` (import, slice, export, support cache keys), `panels.rs`, `view.rs`, `preview.rs`, `theme.rs`, `menu.rs`, `top.rs`, `craft.rs` (the craft-ui runtime), `control.rs` (the control server), `updates.rs` (new releases through craft-update) |
+| `src/app/` | The window: `settings.rs` (left panel, every setting row), `actions.rs` (import, slice, export, support cache keys), `panels.rs`, `view.rs`, `preview.rs`, `theme.rs`, `menu.rs`, `top.rs`, `craft.rs` (the craft-ui runtime), `control.rs` (the control server), `updates.rs` (new releases through craft-update), `preferences.rs` (File › Preferences…), `agent.rs` (the agent panel and its tools run on the plate) |
 | `src/profiles.rs` | Every setting the slicers understand (`FdmPrinter`, `Filament`, `FdmProcess`, `ResinPrinter`, `ResinMaterial`, `ResinProcess`), their `Default`s and the built-in presets |
 | `src/fdm/` | Filament slicer: `plan.rs` (mesh to layer plans), `writer.rs`, `gcode.rs`, `infill.rs`, `support.rs`, `contour.rs`; end-to-end tests in `tests.rs` |
 | `src/resin/` | Resin slicer: `supports.rs` (automatic supports and raft), `hollow.rs`, `raster.rs`, `gpu.rs`, and file formats `export.rs`, `goo.rs`, `anycubic.rs` |
@@ -57,6 +57,7 @@ Every file starts with a `//!` comment saying what it is for; read it first.
 | `src/mesh.rs` | Triangle meshes: loading, repair, BVH ray casts, `triangulate`, primitives |
 | `src/slicing.rs` | Cutting meshes into layers, shared by both slicers |
 | `src/mcp/` | The MCP server behind `--mcp` (`tools.rs` lists what agents can call) |
+| `src/agent/` | The in-app agent (craft-agent): what it is told, its tool list, which calls wait for an Allow (`context.rs`), and the thread that hands its calls to the window |
 | `src/plugins/` | Plugins: WebAssembly modules run in a wasmi sandbox (`manifest.rs`, `sandbox.rs`, `commands.rs`, `items.rs`, and `hooks/` with `gcode.rs`, `layers.rs`, `mesh.rs`, `export.rs`); the window side is `src/app/plugins.rs`, the MCP tools are in `src/mcp/tools.rs` |
 | `plugins/` | Not built with the app: the plugin SDK (`sdk/`), a `template/` to start from, example plugins and `AGENTS.md` for writing one. `docs/plugin-manifest.schema.json` is the manifest's JSON Schema |
 | `src/i18n/translations.tsv` | Interface text: English, German, French, Spanish, tab-separated |
@@ -95,6 +96,18 @@ new dependency or code of our own when one does the job.
   run or with `HYBRIDSLICER_NO_UPDATE_CHECK` set; `HYBRIDSLICER_PRETEND_VERSION=0.20.0`
   makes a copy believe it is that version, to try it against the real releases.
   `--window update-prompt` shows the prompt for a made-up release.
+- The person's own choices live in `crate::prefs::Prefs` (`config.toml`). **File › Preferences…**
+  (`preferences.rs`) is craft-ui's `PreferencesWindow` over a copy of them; it opens in an OS
+  window of its own and is app-modal, so pictures draw it inside the main window instead. A new
+  choice gets a field there (with `#[serde(default)]`), a row in `pages()` and a line in
+  `translations.tsv`.
+- The agent panel (View › Agent, `agent.rs`) is craft-agent's chat panel. It runs the person's
+  own Claude Code, Codex or OpenCode against the tools in `src/agent/context.rs`. Each call reaches
+  the window as a `crate::agent::Call` and runs at the start of a frame on the live `App`; one that
+  starts the window's work (slice, read files, save) answers when that work is done. Changes go
+  through `push_undo`, files only inside the agent folders (`Roots`). A tool that overlaps the
+  `--mcp` server keeps its name and arguments. Tests build an `App` without a window
+  (`App::build` with `StartOptions { no_session: true, .. }`) and call `agent_call`.
 - Dialogs go through `theme::dialog`, on craft-ui's `Dialog` shell: a title row that moves the
   dialog and has a small close button, a body that scrolls, and the buttons in the footer (pass
   them with `theme::button`; Close is added last). The shell may run a body twice in one frame

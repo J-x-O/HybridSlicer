@@ -104,37 +104,44 @@ crc32fast = "1"
 lumen-format = "1.0"
 # Plugins: a pure-Rust WebAssembly interpreter that runs them in a sandbox (MIT OR Apache-2.0).
 # The portable dispatcher keeps a long-running plugin from overflowing the stack.
+# The agent's pictures of the window travel as base64 (already used by craft-agent).
+base64 = "0.23"
 wasmi = { version = "2.0", default-features = false, features = ["std", "validate", "stable", "portable-dispatch"] }
 
 # Shared Craft libraries (MIT OR Apache-2.0), pinned to one commit of
 # https://github.com/storytold/craft-libs. Update every pin together, and keep the
 # [patch.crates-io] revisions at the bottom the same as craft-libs' own at that commit.
-craft-atomic = { git = "https://github.com/storytold/craft-libs", rev = "c5da8ea10152b741b3bd031f49c278729cc8e83c" }
-craft-png = { git = "https://github.com/storytold/craft-libs", rev = "c5da8ea10152b741b3bd031f49c278729cc8e83c" }
-craft-jpeg = { git = "https://github.com/storytold/craft-libs", rev = "c5da8ea10152b741b3bd031f49c278729cc8e83c" }
-craft-mesh = { git = "https://github.com/storytold/craft-libs", rev = "c5da8ea10152b741b3bd031f49c278729cc8e83c", default-features = false, features = ["stl", "obj", "ply", "gltf", "fbx"] }
-craft-mcp-server = { git = "https://github.com/storytold/craft-libs", rev = "c5da8ea10152b741b3bd031f49c278729cc8e83c" }
-craft-zip = { git = "https://github.com/storytold/craft-libs", rev = "c5da8ea10152b741b3bd031f49c278729cc8e83c" }
-craft-dialogs = { git = "https://github.com/storytold/craft-libs", rev = "c5da8ea10152b741b3bd031f49c278729cc8e83c" }
-craft-quit = { git = "https://github.com/storytold/craft-libs", rev = "c5da8ea10152b741b3bd031f49c278729cc8e83c", features = ["ui"] }
-craft-sniff = { git = "https://github.com/storytold/craft-libs", rev = "c5da8ea10152b741b3bd031f49c278729cc8e83c" }
-craft-menu = { git = "https://github.com/storytold/craft-libs", rev = "c5da8ea10152b741b3bd031f49c278729cc8e83c" }
-craft-keymap = { git = "https://github.com/storytold/craft-libs", rev = "c5da8ea10152b741b3bd031f49c278729cc8e83c", features = ["egui"] }
-craft-window = { git = "https://github.com/storytold/craft-libs", rev = "c5da8ea10152b741b3bd031f49c278729cc8e83c", features = ["ui"] }
-craft-settings = { git = "https://github.com/storytold/craft-libs", rev = "c5da8ea10152b741b3bd031f49c278729cc8e83c" }
-craft-i18n = { git = "https://github.com/storytold/craft-libs", rev = "c5da8ea10152b741b3bd031f49c278729cc8e83c" }
-craft-platform = { git = "https://github.com/storytold/craft-libs", rev = "c5da8ea10152b741b3bd031f49c278729cc8e83c", features = ["appearance"] }
-craft-automation = { git = "https://github.com/storytold/craft-libs", rev = "c5da8ea10152b741b3bd031f49c278729cc8e83c", features = ["ui"] }
-craft-behavior = { git = "https://github.com/storytold/craft-libs", rev = "c5da8ea10152b741b3bd031f49c278729cc8e83c" }
-craft-host = { git = "https://github.com/storytold/craft-libs", rev = "c5da8ea10152b741b3bd031f49c278729cc8e83c" }
-craft-theme = { git = "https://github.com/storytold/craft-libs", rev = "c5da8ea10152b741b3bd031f49c278729cc8e83c" }
-craft-ui = { git = "https://github.com/storytold/craft-libs", rev = "c5da8ea10152b741b3bd031f49c278729cc8e83c" }
+craft-atomic = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
+craft-png = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
+craft-jpeg = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
+craft-mesh = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d", default-features = false, features = ["stl", "obj", "ply", "gltf", "fbx"] }
+craft-mcp-server = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
+craft-zip = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
+craft-dialogs = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
+craft-quit = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d", features = ["ui"] }
+craft-sniff = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
+craft-menu = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
+craft-keymap = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d", features = ["egui"] }
+craft-window = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d", features = ["ui"] }
+craft-settings = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
+craft-i18n = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
+craft-platform = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d", features = ["appearance"] }
+craft-automation = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d", features = ["ui"] }
+craft-behavior = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
+craft-host = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
+craft-theme = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
+craft-ui = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
 # New releases: the check, the update prompt, downloading, checking and installing (updates.rs).
-craft-update = { git = "https://github.com/storytold/craft-libs", rev = "c5da8ea10152b741b3bd031f49c278729cc8e83c", features = ["ui"] }
-craft-font-catalog = { git = "https://github.com/storytold/craft-libs", rev = "c5da8ea10152b741b3bd031f49c278729cc8e83c" }
-craft-svg = { git = "https://github.com/storytold/craft-libs", rev = "c5da8ea10152b741b3bd031f49c278729cc8e83c" }
+craft-update = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d", features = ["ui"] }
+craft-font-catalog = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
+craft-svg = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
+# The in-app agent: the person's own Claude Code, Codex or OpenCode run against the window's
+# tools, and its chat panel (src/agent/).
+craft-agent = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d", features = ["ui"] }
+# The agent folders every agent call is confined to (`Roots`, `Access`).
+craft-mcp = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
 # Checking a plugin's file before it is run: its exports, imports and manifest section.
-craft-wasm = { git = "https://github.com/storytold/craft-libs", rev = "c5da8ea10152b741b3bd031f49c278729cc8e83c" }
+craft-wasm = { git = "https://github.com/storytold/craft-libs", rev = "6aa9675af2bbf9c8f298ac32424adec61f7aba6d" }
 
 [dev-dependencies]
 truck-modeling = "0.6"

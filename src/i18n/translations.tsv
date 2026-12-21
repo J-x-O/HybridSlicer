@@ -1011,3 +1011,108 @@ Running plugins	Plugins laufen	Exécution des extensions	Ejecutando complementos
 Apply	Anwenden	Appliquer	Aplicar
 Running {name}	{name} läuft	Exécution de {name}	Ejecutando {name}
 Use {name}	{name} verwenden	Utiliser {name}	Usar {name}
+Preferences…	Einstellungen…	Préférences…	Preferencias…
+Preferences	Einstellungen	Préférences	Preferencias
+Appearance	Darstellung	Apparence	Apariencia
+Updates	Aktualisierungen	Mises à jour	Actualizaciones
+Agent	Agent	Agent	Agente
+Show or hide the agent	Agent ein- oder ausblenden	Afficher ou masquer l'agent	Mostrar u ocultar el agente
+Program	Programm	Programme	Programa
+Agent program	Agent-Programm	Programme de l'agent	Programa del agente
+The program's default	Standard des Programms	Par défaut du programme	El predeterminado del programa
+Your own Claude Code, Codex or OpenCode, installed and signed in on this computer. HybridSlicer never sees your sign-in.	Dein eigenes Claude Code, Codex oder OpenCode, auf diesem Computer installiert und angemeldet. HybridSlicer sieht deine Anmeldung nie.	Votre propre Claude Code, Codex ou OpenCode, installé et connecté sur cet ordinateur. HybridSlicer ne voit jamais votre connexion.	Tu propio Claude Code, Codex u OpenCode, instalado y con sesión iniciada en este ordenador. HybridSlicer nunca ve tu inicio de sesión.
+What the agent may do	Was der Agent darf	Ce que l'agent peut faire	Lo que puede hacer el agente
+Ask before opening or saving files	Vor dem Öffnen oder Speichern von Dateien fragen	Demander avant d'ouvrir ou d'enregistrer des fichiers	Preguntar antes de abrir o guardar archivos
+Changes to the plate and the settings run at once either way, and Undo takes them back.	Änderungen an der Platte und den Einstellungen laufen in jedem Fall sofort, und Rückgängig nimmt sie zurück.	Les changements du plateau et des réglages s'appliquent tout de suite dans tous les cas, et Annuler les reprend.	Los cambios en la placa y los ajustes se aplican al momento en todo caso, y Deshacer los revierte.
+Look at the plate after each change	Nach jeder Änderung die Platte ansehen	Regarder le plateau après chaque changement	Mirar la placa después de cada cambio
+The agent checks a picture of the window before it answers. Takes a little longer.	Der Agent prüft ein Bild des Fensters, bevor er antwortet. Dauert etwas länger.	L'agent vérifie une image de la fenêtre avant de répondre. Cela prend un peu plus de temps.	El agente revisa una imagen de la ventana antes de responder. Tarda un poco más.
+Agent folders	Agent-Ordner	Dossiers de l'agent	Carpetas del agente
+One folder per line; ~ is your home folder. The agent opens models and saves prints only inside these folders.	Ein Ordner pro Zeile; ~ ist dein persönlicher Ordner. Der Agent öffnet Modelle und speichert Drucke nur in diesen Ordnern.	Un dossier par ligne ; ~ est votre dossier personnel. L'agent n'ouvre des modèles et n'enregistre des impressions que dans ces dossiers.	Una carpeta por línea; ~ es tu carpeta personal. El agente solo abre modelos y guarda impresiones dentro de estas carpetas.
+One folder per line	Ein Ordner pro Zeile	Un dossier par ligne	Una carpeta por línea
+Not found, left out: {folders}	Nicht gefunden, ausgelassen: {folders}	Introuvable, ignoré : {folders}	No encontrado, omitido: {folders}
+reads a model file	liest eine Modelldatei	lit un fichier de modèle	lee un archivo de modelo
+saves the print to a file	speichert den Druck in eine Datei	enregistre l'impression dans un fichier	guarda la impresión en un archivo
+Look at the window	Fenster ansehen	Regarder la fenêtre	Mirar la ventana
+List printers and materials	Drucker und Materialien auflisten	Lister les imprimantes et les matériaux	Listar impresoras y materiales
+Read the setting names	Namen der Einstellungen lesen	Lire les noms des réglages	Leer los nombres de los ajustes
+Inspect a model file	Modelldatei prüfen	Examiner un fichier de modèle	Revisar un archivo de modelo
+Switch filament or resin	Filament oder Harz wechseln	Passer au filament ou à la résine	Cambiar entre filamento y resina
+Choose printer or material	Drucker oder Material wählen	Choisir l'imprimante ou le matériau	Elegir impresora o material
+Change settings	Einstellungen ändern	Changer les réglages	Cambiar ajustes
+Open models	Modelle öffnen	Ouvrir des modèles	Abrir modelos
+Add a shape	Form hinzufügen	Ajouter une forme	Añadir una forma
+Select models	Modelle auswählen	Sélectionner des modèles	Seleccionar modelos
+Move, turn or resize	Verschieben, drehen oder skalieren	Déplacer, tourner ou redimensionner	Mover, girar o cambiar de tamaño
+Delete models	Modelle löschen	Supprimer des modèles	Eliminar modelos
+Place supports	Stützen setzen	Placer les supports	Colocar soportes
+Slice the plate	Platte slicen	Trancher le plateau	Laminar la placa
+Save the print	Druck speichern	Enregistrer l'impression	Guardar la impresión
+Look at the plate	Platte ansehen	Regarder le plateau	Mirar la placa
+Default model	Standardmodell	Modèle par défaut	Modelo predeterminado
+New chat	Neuer Chat	Nouvelle discussion	Nuevo chat
+Ask before actions outside the document	Vor Aktionen außerhalb des Dokuments fragen	Demander avant les actions hors du document	Preguntar antes de acciones fuera del documento
+Message to the agent	Nachricht an den Agenten	Message à l'agent	Mensaje al agente
+Ask the agent to work on this document	Bitte den Agenten, an diesem Dokument zu arbeiten	Demandez à l'agent de travailler sur ce document	Pide al agente que trabaje en este documento
+Send	Senden	Envoyer	Enviar
+Stop	Stopp	Arrêter	Detener
+You	Du	Vous	Tú
+Agent answer	Antwort des Agenten	Réponse de l'agent	Respuesta del agente
+Code	Code	Code	Código
+The agent finished.	Der Agent ist fertig.	L'agent a terminé.	El agente ha terminado.
+Stopped.	Gestoppt.	Arrêté.	Detenido.
+The agent stopped with an error: {error}	Der Agent hat mit einem Fehler aufgehört: {error}	L'agent s'est arrêté sur une erreur : {error}	El agente se detuvo con un error: {error}
+Allow	Erlauben	Autoriser	Permitir
+Deny	Ablehnen	Refuser	Denegar
+The agent asks to run {tool}: it {reason}.	Der Agent möchte {tool} ausführen: es {reason}.	L'agent demande à lancer {tool} : cela {reason}.	El agente pide ejecutar {tool}: {reason}.
+{title}: running	{title}: läuft	{title} : en cours	{title}: en curso
+{title}: done	{title}: fertig	{title} : terminé	{title}: hecho
+{title}: failed	{title}: fehlgeschlagen	{title} : échec	{title}: falló
+Looking for the agent programs on this computer…	Suche die Agent-Programme auf diesem Computer…	Recherche des programmes d'agent sur cet ordinateur…	Buscando los programas de agente en este ordenador…
+{program} is not installed on this computer. Install it in a terminal with: {command}	{program} ist auf diesem Computer nicht installiert. Installiere es im Terminal mit: {command}	{program} n'est pas installé sur cet ordinateur. Installez-le dans un terminal avec : {command}	{program} no está instalado en este ordenador. Instálalo en una terminal con: {command}
+{program} is not signed in. Sign in in a terminal with: {command}	{program} ist nicht angemeldet. Melde dich im Terminal an mit: {command}	{program} n'est pas connecté. Connectez-vous dans un terminal avec : {command}	{program} no tiene la sesión iniciada. Inicia sesión en una terminal con: {command}
+Agent programs run only in the desktop app.	Agent-Programme laufen nur in der Desktop-App.	Les programmes d'agent ne fonctionnent que dans l'application de bureau.	Los programas de agente solo funcionan en la aplicación de escritorio.
+Ask the agent to work on the open document. It runs {program} with your own sign-in.	Bitte den Agenten, am offenen Dokument zu arbeiten. Er nutzt {program} mit deiner eigenen Anmeldung.	Demandez à l'agent de travailler sur le document ouvert. Il utilise {program} avec votre propre connexion.	Pide al agente que trabaje en el documento abierto. Usa {program} con tu propio inicio de sesión.
+The agent only reads now: it does not change the document.	Der Agent liest jetzt nur: Er ändert das Dokument nicht.	L'agent ne fait que lire : il ne modifie pas le document.	El agente ahora solo lee: no cambia el documento.
+Try again	Nochmal versuchen	Réessayer	Reintentar
+The chat could not be cleared: {error}	Der Chat konnte nicht geleert werden: {error}	La discussion n'a pas pu être effacée : {error}	No se pudo borrar el chat: {error}
+The agent stopped unexpectedly. Start a new chat to go on.	Der Agent hat unerwartet aufgehört. Starte einen neuen Chat, um weiterzumachen.	L'agent s'est arrêté de façon inattendue. Lancez une nouvelle discussion pour continuer.	El agente se detuvo de forma inesperada. Empieza un nuevo chat para seguir.
+{input} tokens in, {output} out	{input} Tokens hinein, {output} heraus	{input} jetons en entrée, {output} en sortie	{input} tokens de entrada, {output} de salida
+Applies at next launch.	Gilt ab dem nächsten Start.	S'applique au prochain lancement.	Se aplica en el próximo inicio.
+Clear search	Suche leeren	Effacer la recherche	Borrar la búsqueda
+Default	Standard	Par défaut	Predeterminado
+Hex color	Hex-Farbe	Couleur hex	Color hex
+Next	Weiter	Suivant	Siguiente
+Prev	Zurück	Préc.	Ant.
+Previous	Zurück	Précédent	Anterior
+{n} match	{n} Treffer	{n} résultat	{n} coincidencia
+{n} matches	{n} Treffer	{n} résultats	{n} coincidencias
+No matching settings	Keine passenden Einstellungen	Aucun réglage correspondant	Ningún ajuste coincide
+Pages	Seiten	Pages	Páginas
+Reset…	Zurücksetzen…	Réinitialiser…	Restablecer…
+Reset Section	Bereich zurücksetzen	Réinitialiser la section	Restablecer la sección
+Search Preferences	Einstellungen durchsuchen	Rechercher dans les préférences	Buscar en las preferencias
+Search settings	Einstellungen suchen	Rechercher un réglage	Buscar ajustes
+Setting description	Beschreibung der Einstellung	Description du réglage	Descripción del ajuste
+{setting}: {page} page	{setting}: Seite {page}	{setting} : page {page}	{setting}: página {page}
+Settings	Einstellungen	Réglages	Ajustes
+Suggested settings	Vorgeschlagene Einstellungen	Réglages suggérés	Ajustes sugeridos
+{text} - see all results	{text} – alle Ergebnisse zeigen	{text} - voir tous les résultats	{text} - ver todos los resultados
+These settings aren't available yet.	Diese Einstellungen gibt es noch nicht.	Ces réglages ne sont pas encore disponibles.	Estos ajustes aún no están disponibles.
+These settings can't be applied: {error}	Diese Einstellungen können nicht übernommen werden: {error}	Ces réglages ne peuvent pas être appliqués : {error}	Estos ajustes no se pueden aplicar: {error}
+These settings can't be applied yet.	Diese Einstellungen können noch nicht übernommen werden.	Ces réglages ne peuvent pas encore être appliqués.	Estos ajustes aún no se pueden aplicar.
+{n} models on the plate	{n} Modelle auf der Platte	{n} modèles sur le plateau	{n} modelos en la placa
+Catalogue read	Katalog gelesen	Catalogue lu	Catálogo leído
+Setting names read	Namen der Einstellungen gelesen	Noms des réglages lus	Nombres de los ajustes leídos
+Model file read	Modelldatei gelesen	Fichier de modèle lu	Archivo de modelo leído
+Switched to resin	Auf Harz gewechselt	Passé à la résine	Cambiado a resina
+Switched to filament	Auf Filament gewechselt	Passé au filament	Cambiado a filamento
+Changed: {names}	Geändert: {names}	Modifié : {names}	Cambiado: {names}
+Added: {names}	Hinzugefügt: {names}	Ajouté : {names}	Añadido: {names}
+{n} selected	{n} ausgewählt	{n} sélectionné(s)	{n} seleccionados
+Placed: {names}	Platziert: {names}	Placé : {names}	Colocado: {names}
+Plate arranged	Platte angeordnet	Plateau disposé	Placa ordenada
+{n} left on the plate	{n} noch auf der Platte	{n} restant(s) sur le plateau	{n} quedan en la placa
+{n} support points placed	{n} Stützpunkte gesetzt	{n} points de support placés	{n} puntos de soporte colocados
+Print time {time}, {layers} layers	Druckzeit {time}, {layers} Schichten	Durée {time}, {layers} couches	Tiempo {time}, {layers} capas
+Saved {file}	{file} gespeichert	{file} enregistré	{file} guardado
+Last change undone	Letzte Änderung rückgängig gemacht	Dernier changement annulé	Último cambio deshecho
