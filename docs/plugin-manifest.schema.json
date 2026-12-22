@@ -157,6 +157,69 @@
       "default": "both",
       "description": "Only for kind exporter, where it must be fdm or resin."
     },
+    "runtime": {
+      "type": "object",
+      "description": "How the plugin's code runs. Left out: a WebAssembly module in the sandbox, the plugin being a .wasm file. A plugin that names its runtime comes as a package (.hsplugin: a zip of manifest.json and its files). native and python plugins run as programs of their own, with the person's rights, so installing one always asks first (docs/plugins.md, Runtimes).",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "entry"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "wasm",
+            "native",
+            "python"
+          ],
+          "description": "wasm: a WebAssembly module in the sandbox. native: a program built for each computer. python: a Python script, run by the Python chosen in Preferences."
+        },
+        "entry": {
+          "description": "The file to run, relative to the package: a path, or for native one path per system.",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._ -]+(/[A-Za-z0-9._ -]+)*$"
+            },
+            {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": false,
+              "properties": {
+                "linux-x86_64": {
+                  "type": "string"
+                },
+                "linux-aarch64": {
+                  "type": "string"
+                },
+                "windows-x86_64": {
+                  "type": "string"
+                },
+                "windows-aarch64": {
+                  "type": "string"
+                },
+                "macos-x86_64": {
+                  "type": "string"
+                },
+                "macos-aarch64": {
+                  "type": "string"
+                }
+              }
+            }
+          ]
+        },
+        "python": {
+          "type": "string",
+          "description": "For python: the versions it needs, like \">=3.9\"."
+        }
+      }
+    },
+    "time": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1800,
+      "description": "For native and python plugins: the most seconds one job may take, when it needs more than the usual 300. The install question shows it."
+    },
     "translations": {
       "type": "object",
       "description": "Its own text in other languages: {\"de\": {\"English text\": \"German text\"}}.",

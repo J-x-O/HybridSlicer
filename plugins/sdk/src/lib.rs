@@ -223,6 +223,61 @@ impl Recipe {
 /// The plumbing the macros expand to. Not for plugins to call.
 #[doc(hidden)]
 pub mod rt {
+    /// Error codes the host shows as "it stopped with error code ...".
+    pub const BAD_VALUES: i64 = -1;
+    pub const NOT_TEXT: i64 = -2;
+    pub const FAILED: i64 = -3;
+
+    /// A failed call: the WebAssembly error code, and the reason a native build reports.
+    pub struct Failure(pub i64, pub String);
+
+    fn values(params: &[u8]) -> Result<super::Params, Failure> {
+        super::Params::from_json(params).map_err(|e| Failure(BAD_VALUES, e))
+    }
+
+    fn failed(e: String) -> Failure {
+        Failure(FAILED, e)
+    }
+
+    // The work of each kind on plain bytes; the WebAssembly exports and the native loop both
+    // call these.
+
+    pub fn event(event: &[u8], handle: fn(&serde_json::Value) -> Result<serde_json::Value, String>) -> Result<Vec<u8>, Failure> {
+        let e = serde_json::from_slice::<serde_json::Value>(event).map_err(|e| Failure(BAD_VALUES, e.to_string()))?;
+        handle(&e).and_then(|a| serde_json::to_vec(&a).map_err(|e| e.to_string())).map_err(failed)
+    }
+
+    pub fn json(input: &[u8], params: &[u8], run: fn(serde_json::Value, &super::Params) -> Result<serde_json::Value, String>) -> Result<Vec<u8>, Failure> {
+        let p = values(params)?;
+        let doc = serde_json::from_slice::<serde_json::Value>(input).map_err(|e| Failure(NOT_TEXT, e.to_string()))?;
+        run(doc, &p).and_then(|a| serde_json::to_vec(&a).map_err(|e| e.to_string())).map_err(failed)
+    }
+
+    pub fn generator(_input: &[u8], params: &[u8], run: fn(&super::Params) -> Result<super::Mesh, String>) -> Result<Vec<u8>, Failure> {
+        let p = values(params)?;
+        run(&p).map(|m| m.to_bytes()).map_err(failed)
+    }
+
+    pub fn mesh_tool(input: &[u8], params: &[u8], run: fn(super::Mesh, &super::Params) -> Result<super::Mesh, String>) -> Result<Vec<u8>, Failure> {
+        let p = values(params)?;
+        let m = super::Mesh::from_bytes(input).map_err(|e| Failure(NOT_TEXT, e))?;
+        run(m, &p).map(|m| m.to_bytes()).map_err(failed)
+    }
+
+    pub fn bytes_run(input: &[u8], params: &[u8], run: fn(&[u8], &super::Params) -> Result<Vec<u8>, String>) -> Result<Vec<u8>, Failure> {
+        let p = values(params)?;
+        run(input, &p).map_err(failed)
+    }
+
+    pub fn gcode(input: &[u8], params: &[u8], run: fn(&super::GcodeLayer, &str, &super::Params) -> Result<String, String>) -> Result<Vec<u8>, Failure> {
+        let p = values(params)?;
+        let text = std::str::from_utf8(input).map_err(|e| Failure(NOT_TEXT, e.to_string()))?;
+        let layer = super::GcodeLayer::from_context(p.context());
+        run(&layer, text, &p).map(String::into_bytes).map_err(failed)
+    }
+
+    // What a WebAssembly build needs around them.
+
     /// A block the host writes into. Never freed: each call gets a fresh instance.
     pub fn alloc(size: i32) -> i32 {
         let mut v: Vec<u8> = Vec::with_capacity(size.max(1) as usize);
@@ -252,75 +307,201 @@ pub mod rt {
         ((bytes.len() as i64) << 32) | bytes.as_ptr() as usize as i64
     }
 
-    /// Error codes the host shows as "it stopped with error code ...".
-    pub const BAD_VALUES: i64 = -1;
-    pub const NOT_TEXT: i64 = -2;
-    pub const FAILED: i64 = -3;
-
-    pub fn run_event(event: i32, event_len: i32, handle: fn(&serde_json::Value) -> Result<serde_json::Value, String>) -> i64 {
-        let Ok(e) = serde_json::from_slice::<serde_json::Value>(unsafe { bytes(event, event_len) }) else { return BAD_VALUES };
-        match handle(&e).and_then(|a| serde_json::to_vec(&a).map_err(|e| e.to_string())) {
+    /// One `hs_run` or `hs_event` of a WebAssembly build: the bytes the host wrote in, the
+    /// answer out, or the error code.
+    pub fn export(answer_of: Result<Vec<u8>, Failure>) -> i64 {
+        match answer_of {
             Ok(out) => answer(out),
-            Err(_) => FAILED,
+            Err(Failure(code, _)) => code,
+        }
+    }
+}
+
+/// A plugin built as a program for this computer instead of a WebAssembly module: the same
+/// source, run by HybridSlicer as a program of its own (`"runtime": {"type": "native"}` in a
+/// `.hsplugin` package). It talks to the host over its standard input and output with the
+/// frames of protocol `hs-stdio/1` (see "Runtimes" in docs/plugins.md). The macros call
+/// [`native::serve`] from the `hs_main` they write; a plugin's `src/main.rs` is
+///
+/// ```ignore
+/// #[path = "lib.rs"]
+/// mod plugin;
+/// fn main() {
+///     plugin::hs_main()
+/// }
+/// ```
+#[cfg(not(target_arch = "wasm32"))]
+pub mod native {
+    use serde_json::{json, Value};
+    use std::io::{Read, Write};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::mpsc;
+    use std::sync::{Mutex, OnceLock};
+
+    pub type RunFn = fn(&[u8], &[u8]) -> Result<Vec<u8>, super::rt::Failure>;
+    pub type EventFn = fn(&[u8]) -> Result<Vec<u8>, super::rt::Failure>;
+
+    /// Set by `event_handler!` on the plugin's marker type.
+    pub trait HasEvents {
+        fn handler() -> EventFn;
+    }
+    /// Finds the event handler, if the plugin has one (`(&Marker::<P>::new()).events()`).
+    pub struct Marker<T>(std::marker::PhantomData<T>);
+    impl<T> Marker<T> {
+        #[allow(clippy::new_without_default)]
+        pub fn new() -> Self {
+            Marker(std::marker::PhantomData)
+        }
+    }
+    pub trait WithEvents {
+        fn events(&self) -> Option<EventFn>;
+    }
+    impl<T: HasEvents> WithEvents for Marker<T> {
+        fn events(&self) -> Option<EventFn> {
+            Some(T::handler())
+        }
+    }
+    pub trait WithoutEvents {
+        fn events(&self) -> Option<EventFn>;
+    }
+    impl<T> WithoutEvents for &Marker<T> {
+        fn events(&self) -> Option<EventFn> {
+            None
         }
     }
 
-    pub fn run_json(input: i32, input_len: i32, params: i32, params_len: i32, run: fn(serde_json::Value, &super::Params) -> Result<serde_json::Value, String>) -> i64 {
-        let p = match super::Params::from_json(unsafe { bytes(params, params_len) }) {
-            Ok(p) => p,
-            Err(_) => return BAD_VALUES,
-        };
-        let Ok(doc) = serde_json::from_slice::<serde_json::Value>(unsafe { bytes(input, input_len) }) else { return NOT_TEXT };
-        match run(doc, &p).and_then(|a| serde_json::to_vec(&a).map_err(|e| e.to_string())) {
-            Ok(out) => answer(out),
-            Err(_) => FAILED,
+    const PROTOCOL: &str = "hs-stdio/1";
+    static OUT: Mutex<()> = Mutex::new(());
+    static CURRENT: AtomicU64 = AtomicU64::new(0);
+    static CANCELLED: AtomicBool = AtomicBool::new(false);
+
+    fn write(header: &Value, payload: &[u8]) {
+        let _hold = OUT.lock().unwrap_or_else(|e| e.into_inner());
+        let h = serde_json::to_vec(header).unwrap_or_default();
+        let mut out = std::io::stdout().lock();
+        let _ = out.write_all(&(h.len() as u32).to_le_bytes());
+        let _ = out.write_all(&h);
+        let _ = out.write_all(payload);
+        let _ = out.flush();
+    }
+
+    fn read(r: &mut impl Read) -> Option<(Value, Vec<u8>)> {
+        let mut len = [0u8; 4];
+        r.read_exact(&mut len).ok()?;
+        let mut h = vec![0; u32::from_le_bytes(len) as usize];
+        r.read_exact(&mut h).ok()?;
+        let header: Value = serde_json::from_slice(&h).ok()?;
+        let mut payload = vec![0; header["len"].as_u64().unwrap_or(0) as usize];
+        r.read_exact(&mut payload).ok()?;
+        Some((header, payload))
+    }
+
+    /// Says how far the work is (needs the `progress` permission).
+    pub fn progress(done: i64, total: i64) {
+        write(&json!({"type": "progress", "id": CURRENT.load(Ordering::Relaxed), "done": done, "total": total}), &[]);
+    }
+
+    /// Writes a line to HybridSlicer's log: 0 error, 1 warning, 2 info, 3 debug.
+    pub fn log(level: u8, text: &str) {
+        write(&json!({"type": "log", "level": level.min(3), "text": text}), &[]);
+    }
+
+    /// True once the person pressed Cancel for the call being worked on.
+    pub fn cancelled() -> bool {
+        CANCELLED.load(Ordering::Relaxed)
+    }
+
+    fn settings_replies() -> &'static Mutex<mpsc::Receiver<(Value, Vec<u8>)>> {
+        static R: OnceLock<Mutex<mpsc::Receiver<(Value, Vec<u8>)>>> = OnceLock::new();
+        R.get_or_init(|| Mutex::new(mpsc::channel().1))
+    }
+
+    fn setting(kind: &str, key: &str, value: &[u8]) -> Result<Option<Vec<u8>>, String> {
+        static REQ: AtomicU64 = AtomicU64::new(1);
+        let req = REQ.fetch_add(1, Ordering::Relaxed);
+        let rx = settings_replies().lock().unwrap_or_else(|e| e.into_inner());
+        write(&json!({"type": kind, "req": req, "key": key, "len": value.len()}), value);
+        loop {
+            let (h, payload) = rx.recv().map_err(|_| "the host closed the conversation".to_string())?;
+            if h["req"].as_u64() != Some(req) {
+                continue;
+            }
+            if h["ok"] != true {
+                return Err(h["message"].as_str().unwrap_or("the setting couldn't be used").to_owned());
+            }
+            return Ok(if h["found"] == false { None } else { Some(payload) });
         }
     }
 
-    pub fn run_generator(params: i32, params_len: i32, run: fn(&super::Params) -> Result<super::Mesh, String>) -> i64 {
-        let p = match super::Params::from_json(unsafe { bytes(params, params_len) }) {
-            Ok(p) => p,
-            Err(_) => return BAD_VALUES,
-        };
-        match run(&p) {
-            Ok(m) => answer(m.to_bytes()),
-            Err(_) => FAILED,
-        }
+    /// The value kept under `key`, if any (needs the `settings` permission).
+    pub fn settings_get(key: &str) -> Result<Option<Vec<u8>>, String> {
+        setting("settings.get", key, &[])
     }
 
-    pub fn run_mesh_tool(input: i32, input_len: i32, params: i32, params_len: i32, run: fn(super::Mesh, &super::Params) -> Result<super::Mesh, String>) -> i64 {
-        let p = match super::Params::from_json(unsafe { bytes(params, params_len) }) {
-            Ok(p) => p,
-            Err(_) => return BAD_VALUES,
-        };
-        let Ok(m) = super::Mesh::from_bytes(unsafe { bytes(input, input_len) }) else { return NOT_TEXT };
-        match run(m, &p) {
-            Ok(m) => answer(m.to_bytes()),
-            Err(_) => FAILED,
-        }
+    pub fn settings_set(key: &str, value: &[u8]) -> Result<(), String> {
+        setting("settings.set", key, value).map(|_| ())
     }
 
-    pub fn run_bytes(input: i32, input_len: i32, params: i32, params_len: i32, run: fn(&[u8], &super::Params) -> Result<Vec<u8>, String>) -> i64 {
-        let p = match super::Params::from_json(unsafe { bytes(params, params_len) }) {
-            Ok(p) => p,
-            Err(_) => return BAD_VALUES,
-        };
-        match run(unsafe { bytes(input, input_len) }, &p) {
-            Ok(out) => answer(out),
-            Err(_) => FAILED,
-        }
+    pub fn settings_delete(key: &str) -> Result<(), String> {
+        setting("settings.delete", key, &[]).map(|_| ())
     }
 
-    pub fn run_gcode(input: i32, input_len: i32, params: i32, params_len: i32, run: fn(&super::GcodeLayer, &str, &super::Params) -> Result<String, String>) -> i64 {
-        let p = match super::Params::from_json(unsafe { bytes(params, params_len) }) {
-            Ok(p) => p,
-            Err(_) => return BAD_VALUES,
-        };
-        let Ok(text) = std::str::from_utf8(unsafe { bytes(input, input_len) }) else { return NOT_TEXT };
-        let layer = super::GcodeLayer::from_context(p.context());
-        match run(&layer, text, &p) {
-            Ok(out) => answer(out.into_bytes()),
-            Err(_) => FAILED,
+    /// Talks to HybridSlicer until it closes the conversation.
+    pub fn serve(run: Option<RunFn>, event: Option<EventFn>) {
+        let (calls_tx, calls) = mpsc::channel::<(Value, Vec<u8>)>();
+        let (replies_tx, replies_rx) = mpsc::channel();
+        *settings_replies().lock().unwrap_or_else(|e| e.into_inner()) = replies_rx;
+        // Cancels and settings replies arrive while a call is being worked on, so a reader
+        // of their own takes them.
+        std::thread::spawn(move || {
+            let mut input = std::io::stdin().lock();
+            while let Some((h, payload)) = read(&mut input) {
+                match h["type"].as_str() {
+                    Some("cancel") if h["id"].as_u64() == Some(CURRENT.load(Ordering::Relaxed)) => CANCELLED.store(true, Ordering::Relaxed),
+                    Some("cancel") => {}
+                    Some("settings.reply") => {
+                        let _ = replies_tx.send((h, payload));
+                    }
+                    _ => {
+                        if calls_tx.send((h, payload)).is_err() {
+                            return;
+                        }
+                    }
+                }
+            }
+        });
+        while let Ok((h, payload)) = calls.recv() {
+            let id = h["id"].as_u64().unwrap_or(0);
+            let answer = match h["type"].as_str() {
+                Some("hello") => {
+                    write(&json!({"type": "ready", "protocol": PROTOCOL}), &[]);
+                    continue;
+                }
+                Some("shutdown") => return,
+                Some("run") => {
+                    CURRENT.store(id, Ordering::Relaxed);
+                    CANCELLED.store(false, Ordering::Relaxed);
+                    let params = serde_json::to_vec(&h["params"]).unwrap_or_default();
+                    match run {
+                        Some(f) => f(&payload, &params),
+                        None => Err(super::rt::Failure(-3, "the plugin has no work for hs_run".into())),
+                    }
+                }
+                Some("event") => {
+                    CURRENT.store(id, Ordering::Relaxed);
+                    CANCELLED.store(false, Ordering::Relaxed);
+                    let e = serde_json::to_vec(&h["event"]).unwrap_or_default();
+                    match event {
+                        Some(f) => f(&e),
+                        None => Err(super::rt::Failure(-3, "the plugin doesn't answer events".into())),
+                    }
+                }
+                _ => continue,
+            };
+            match answer {
+                Ok(out) => write(&json!({"type": "result", "id": id, "len": out.len()}), &out),
+                Err(super::rt::Failure(code, why)) => write(&json!({"type": "error", "id": id, "message": if why.is_empty() { format!("error code {code}") } else { why }}), &[]),
+            }
         }
     }
 }
@@ -331,9 +512,17 @@ pub mod rt {
 #[macro_export]
 macro_rules! event_handler {
     ($event:path) => {
+        #[cfg(target_arch = "wasm32")]
         #[no_mangle]
         pub extern "C" fn hs_event(event: i32, event_len: i32) -> i64 {
-            $crate::rt::run_event(event, event_len, $event)
+            $crate::rt::export($crate::rt::event(unsafe { $crate::rt::bytes(event, event_len) }, $event))
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        impl $crate::native::HasEvents for HsPlugin {
+            fn handler() -> $crate::native::EventFn {
+                |e| $crate::rt::event(e, $event)
+            }
         }
     };
 }
@@ -342,8 +531,24 @@ macro_rules! event_handler {
 #[macro_export]
 macro_rules! ui_plugin {
     (manifest = $path:literal, event = $event:path) => {
-        $crate::plugin_exports!($path);
+        $crate::plugin_exports!($path, None);
         $crate::event_handler!($event);
+    };
+}
+
+/// The `hs_run` export (WebAssembly) and the work the native loop calls, for one kind.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! plugin_run {
+    ($manifest:literal, $adapter:path, $run:path) => {
+        $crate::plugin_exports!($manifest, Some(|i: &[u8], p: &[u8]| $adapter(i, p, $run)));
+
+        #[cfg(target_arch = "wasm32")]
+        #[no_mangle]
+        pub extern "C" fn hs_run(input: i32, input_len: i32, params: i32, params_len: i32) -> i64 {
+            let (i, p) = unsafe { ($crate::rt::bytes(input, input_len), $crate::rt::bytes(params, params_len)) };
+            $crate::rt::export($adapter(i, p, $run))
+        }
     };
 }
 
@@ -352,12 +557,7 @@ macro_rules! ui_plugin {
 #[macro_export]
 macro_rules! json_plugin {
     (manifest = $path:literal, run = $run:path) => {
-        $crate::plugin_exports!($path);
-
-        #[no_mangle]
-        pub extern "C" fn hs_run(input: i32, input_len: i32, params: i32, params_len: i32) -> i64 {
-            $crate::rt::run_json(input, input_len, params, params_len, $run)
-        }
+        $crate::plugin_run!($path, $crate::rt::json, $run);
     };
 }
 
@@ -365,12 +565,7 @@ macro_rules! json_plugin {
 #[macro_export]
 macro_rules! generator_plugin {
     (manifest = $path:literal, run = $run:path) => {
-        $crate::plugin_exports!($path);
-
-        #[no_mangle]
-        pub extern "C" fn hs_run(_input: i32, _input_len: i32, params: i32, params_len: i32) -> i64 {
-            $crate::rt::run_generator(params, params_len, $run)
-        }
+        $crate::plugin_run!($path, $crate::rt::generator, $run);
     };
 }
 
@@ -379,12 +574,7 @@ macro_rules! generator_plugin {
 #[macro_export]
 macro_rules! mesh_tool_plugin {
     (manifest = $path:literal, run = $run:path) => {
-        $crate::plugin_exports!($path);
-
-        #[no_mangle]
-        pub extern "C" fn hs_run(input: i32, input_len: i32, params: i32, params_len: i32) -> i64 {
-            $crate::rt::run_mesh_tool(input, input_len, params, params_len, $run)
-        }
+        $crate::plugin_run!($path, $crate::rt::mesh_tool, $run);
     };
 }
 
@@ -394,12 +584,7 @@ macro_rules! mesh_tool_plugin {
 #[macro_export]
 macro_rules! exporter_plugin {
     (manifest = $path:literal, run = $run:path) => {
-        $crate::plugin_exports!($path);
-
-        #[no_mangle]
-        pub extern "C" fn hs_run(input: i32, input_len: i32, params: i32, params_len: i32) -> i64 {
-            $crate::rt::run_bytes(input, input_len, params, params_len, $run)
-        }
+        $crate::plugin_run!($path, $crate::rt::bytes_run, $run);
     };
 }
 
@@ -408,37 +593,55 @@ macro_rules! exporter_plugin {
 #[macro_export]
 macro_rules! gcode_plugin {
     (manifest = $path:literal, run = $run:path) => {
-        $crate::plugin_exports!($path);
-
-        #[no_mangle]
-        pub extern "C" fn hs_run(input: i32, input_len: i32, params: i32, params_len: i32) -> i64 {
-            $crate::rt::run_gcode(input, input_len, params, params_len, $run)
-        }
+        $crate::plugin_run!($path, $crate::rt::gcode, $run);
     };
 }
 
-/// The exports every plugin has: its manifest (as a section the host reads without running
-/// anything, and as `hs_manifest`), `hs_abi_version` and `hs_alloc`.
+/// What every plugin has. As WebAssembly: its manifest (as a section the host reads without
+/// running anything, and as `hs_manifest`), `hs_abi_version` and `hs_alloc`. As a native
+/// program: `hs_main`, which serves the host's calls (its `src/main.rs` calls it).
 #[macro_export]
 macro_rules! plugin_exports {
     ($path:literal) => {
-        #[cfg_attr(target_arch = "wasm32", link_section = "hs_manifest")]
+        $crate::plugin_exports!($path, None);
+    };
+    ($path:literal, $run:expr) => {
+        #[cfg(target_arch = "wasm32")]
+        #[link_section = "hs_manifest"]
         #[used]
         static HS_MANIFEST: [u8; include_bytes!($path).len()] = *include_bytes!($path);
 
+        #[cfg(target_arch = "wasm32")]
         #[no_mangle]
         pub extern "C" fn hs_abi_version() -> i32 {
             1
         }
 
+        #[cfg(target_arch = "wasm32")]
         #[no_mangle]
         pub extern "C" fn hs_manifest() -> i64 {
             $crate::rt::answer_static(&HS_MANIFEST)
         }
 
+        #[cfg(target_arch = "wasm32")]
         #[no_mangle]
         pub extern "C" fn hs_alloc(size: i32) -> i32 {
             $crate::rt::alloc(size)
+        }
+
+        /// The plugin, as the native build's event lookup names it.
+        #[cfg(not(target_arch = "wasm32"))]
+        #[doc(hidden)]
+        pub struct HsPlugin;
+
+        /// Serves HybridSlicer's calls when the plugin is built as a program of its own.
+        #[cfg(not(target_arch = "wasm32"))]
+        #[allow(dead_code)]
+        pub fn hs_main() {
+            #[allow(unused_imports)]
+            use $crate::native::{WithEvents, WithoutEvents};
+            let run: Option<$crate::native::RunFn> = $run;
+            $crate::native::serve(run, (&$crate::native::Marker::<HsPlugin>::new()).events());
         }
     };
 }

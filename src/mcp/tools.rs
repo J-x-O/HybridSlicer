@@ -629,7 +629,7 @@ pub fn plugin_check(args: &Value) -> Result<Output, String> {
     Output::data(crate::plugins::check_report(Path::new(path)).1)
 }
 
-/// The plugins a slice was asked to use: each by `path` (a .wasm file, used without installing
+/// The plugins a slice was asked to use: each by `path` (a .wasm file or a package, used without installing
 /// it) or by the `id` of an installed one, with its values. Only the kinds in `kinds` fit.
 fn plugin_steps(args: &Value, kinds: &[crate::plugins::manifest::Kind], printer: &str) -> Result<Vec<crate::plugins::Step>, String> {
     let Some(list) = args.get("plugins") else { return Ok(Vec::new()) };

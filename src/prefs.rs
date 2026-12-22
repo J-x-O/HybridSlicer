@@ -18,6 +18,16 @@ pub struct Prefs {
     pub general: General,
     pub updates: Updates,
     pub agent: AgentPrefs,
+    pub plugins: PluginPrefs,
+}
+
+/// Plugins that run as their own program (see `crate::plugins::process`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct PluginPrefs {
+    /// The Python that runs Python plugins, as a command (`python3`, `py -3`, or a full path).
+    /// Empty: `python3`, or `py -3` on Windows.
+    pub python: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -132,6 +142,7 @@ fn parse_old(bytes: &[u8]) -> Result<Prefs, String> {
         general: General { language },
         updates: Updates { check_at_start: !old.no_update_check },
         agent: AgentPrefs::default(),
+        plugins: PluginPrefs::default(),
     })
 }
 
@@ -194,6 +205,7 @@ impl Prefs {
 
     /// Make these choices take effect.
     pub fn apply(&self, ctx: &egui::Context) {
+        crate::plugins::process::set_python(&self.plugins.python);
         crate::i18n::set_language(&self.general.language);
         crate::app::theme::choose(self.appearance.theme, ctx);
     }

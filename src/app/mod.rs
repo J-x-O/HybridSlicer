@@ -728,7 +728,7 @@ impl App {
                 Ok(p) if matches!(p.manifest.kind, crate::plugins::manifest::Kind::Generator | crate::plugins::manifest::Kind::MeshTool) => {
                     if let Err(e) = app.run_model_plugin_now(egui_ctx, p, &opts.plugin_params) {
                         eprintln!("{e}");
-                        std::process::exit(2);
+                        crate::exit(2);
                     }
                 }
                 Ok(p) => {
@@ -743,7 +743,7 @@ impl App {
                 }
                 Err(e) => {
                     eprintln!("{}: {e}", file.display());
-                    std::process::exit(2);
+                    crate::exit(2);
                 }
             }
         }
@@ -1194,6 +1194,10 @@ impl App {
                     }
                 }
                 control::Wish::Open(path) if crate::project::is_project(&path) => self.load_project_from(ctx, path),
+                // A plugin is installed, as when its file is dropped on the window.
+                control::Wish::Open(path) if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("wasm")) || crate::plugins::package::is_package_file(&path) => {
+                    self.install_plugins_from(ctx, &[path])
+                }
                 control::Wish::Open(path) => self.import_files(vec![path]),
             }
         }

@@ -233,6 +233,12 @@ fn attach_parent_console() {
     }
 }
 
+/// Ends the program with `code`, ending the plugins that run as programs of their own first.
+pub fn exit(code: i32) -> ! {
+    plugins::process::stop_all();
+    std::process::exit(code)
+}
+
 fn main() {
     // On Windows an update's helper starts this program to finish installing the update.
     if app::finish_update() {
@@ -245,8 +251,10 @@ fn main() {
     }
     // An agent talks to the program through its standard input and output, so
     // neither the window nor the console may get in the way.
+    // The Python that Python plugins run with, chosen in Preferences.
+    plugins::process::set_python(&prefs::Prefs::load().plugins.python);
     if std::env::args().any(|a| a == "--mcp") {
-        std::process::exit(mcp::run());
+        exit(mcp::run());
     }
     #[cfg(windows)]
     attach_parent_console();
@@ -326,6 +334,8 @@ fn main() {
             Ok(Box::new(App::new(cc, opts)))
         }),
     );
+    // Plugins that run as programs of their own end with the window.
+    plugins::process::stop_all();
     if let Err(e) = run {
         eprintln!(
             "HybridSlicer couldn't open its window: {e}\nIt needs a graphics driver with Vulkan, Metal, DirectX 12 or OpenGL."

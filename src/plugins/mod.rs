@@ -11,6 +11,8 @@ pub mod commands;
 pub mod hooks;
 pub mod items;
 pub mod manifest;
+pub mod package;
+pub mod process;
 pub mod sandbox;
 
 use manifest::{Kind, Manifest};
@@ -43,9 +45,18 @@ pub struct Plugin {
     pub manifest: Manifest,
     /// The SHA-256 of its file, in hex: a grant or a cached result belongs to these exact bytes.
     pub hash: String,
+    /// The `.wasm` file, or the folder of an unpacked package.
     pub file: PathBuf,
     pub size: usize,
-    module: Module,
+    runtime: Runtime,
+}
+
+/// How a plugin's code runs.
+enum Runtime {
+    /// A WebAssembly module, run in the sandbox.
+    Wasm(Module),
+    /// A program of its own, started and talked to by `process.rs`.
+    Process(process::Spec),
 }
 
 impl std::fmt::Debug for Plugin {
@@ -76,15 +87,70 @@ impl Plugin {
             _ => return Err("The plugin has more than one hs_manifest section.".into()),
         };
         let manifest = Manifest::parse(&text)?;
+        if manifest.runtime.kind != manifest::RuntimeKind::Wasm || !manifest.runtime.entry.is_null() {
+            return Err("A plugin that names its runtime comes as a package (.hsplugin) with manifest.json beside its files.".into());
+        }
         check_shape(&module, &manifest)?;
         let hash = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
-        Ok(Plugin { manifest, hash, file, size: bytes.len(), module })
+        Ok(Plugin { manifest, hash, file, size: bytes.len(), runtime: Runtime::Wasm(module) })
     }
 
+    /// Reads an unpacked package: `manifest.json` and the files it names. A WebAssembly entry is
+    /// loaded as a `.wasm` file is (its own manifest section, if any, gives way to
+    /// `manifest.json`); a native program or Python script is only checked, not started.
+    pub fn from_folder(dir: &Path) -> Result<Plugin, String> {
+        // The program is started in its data folder, so the package's own must be whole.
+        let dir = &std::path::absolute(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let files = package::list(dir)?;
+        let text = package::read_manifest(dir)?;
+        let manifest = Manifest::parse(&text)?;
+        let hash = package::hash(dir, &files)?;
+        let size = files.iter().map(|(_, n)| *n as usize).sum();
+        let entry = match (manifest.runtime.kind, &manifest.runtime.entry) {
+            (manifest::RuntimeKind::Wasm, Value::Null) => return Err("A WebAssembly plugin in a package names its module in \"runtime\": {\"type\": \"wasm\", \"entry\": \"plugin.wasm\"}.".into()),
+            _ => manifest.runtime.entry_here()?,
+        };
+        if !files.iter().any(|(p, _)| *p == entry) {
+            return Err(format!("The package has no file {entry}, which its manifest runs."));
+        }
+        let runtime = match manifest.runtime.kind {
+            manifest::RuntimeKind::Wasm => {
+                let bytes = std::fs::read(dir.join(&entry)).map_err(|e| format!("{entry}: {e}"))?;
+                let module = sandbox::compile(&bytes)?;
+                check_shape(&module, &manifest)?;
+                Runtime::Wasm(module)
+            }
+            kind => Runtime::Process(process::Spec {
+                id: manifest.id.clone(),
+                name: manifest.name.clone(),
+                version: manifest.version.clone(),
+                hash: String::clone(&hash),
+                kind,
+                dir: dir.to_path_buf(),
+                entry: PathBuf::from(&entry),
+                python: manifest.runtime.python.clone(),
+                data: folder().join("data").join(&manifest.id),
+                settings: manifest.has("settings").then(|| folder().join("data").join(&manifest.id)),
+                progress: manifest.has("progress"),
+                time: manifest.time,
+            }),
+        };
+        Ok(Plugin { manifest, hash, file: dir.to_path_buf(), size, runtime })
+    }
+
+    /// Reads a plugin from a `.wasm` file, a `.hsplugin` package (unpacked to a folder of its
+    /// own in the temporary folder for this run) or a package's folder.
     pub fn from_file(path: &Path) -> Result<Plugin, String> {
         let meta = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if meta.is_dir() {
+            return Plugin::from_folder(path);
+        }
         if !meta.is_file() {
             return Err(format!("{} isn't a file.", path.display()));
+        }
+        if package::is_package_file(path) {
+            let dir = package::unpack_for_run(path)?;
+            return Plugin::from_folder(&dir);
         }
         if meta.len() > sandbox::MAX_MODULE as u64 {
             return Err(format!("The file is larger than {} MiB.", sandbox::MAX_MODULE >> 20));
@@ -97,6 +163,46 @@ impl Plugin {
         &self.manifest.id
     }
 
+    /// How its code runs.
+    pub fn runtime_kind(&self) -> manifest::RuntimeKind {
+        match &self.runtime {
+            Runtime::Wasm(_) => manifest::RuntimeKind::Wasm,
+            Runtime::Process(s) => s.kind,
+        }
+    }
+
+    /// Whether it runs outside the sandbox, with the person's own rights.
+    pub fn trusted(&self) -> bool {
+        self.runtime_kind().trusted()
+    }
+
+    /// Ends its program, if it runs as one (it is being removed or replaced).
+    pub fn stop(&self) {
+        if let Runtime::Process(s) = &self.runtime {
+            process::stop(&s.hash);
+        }
+    }
+
+    /// Keeps what it stores in `dir` instead of the settings folder (tests).
+    #[cfg(test)]
+    pub fn with_data_dir(mut self, dir: &Path) -> Plugin {
+        if let Runtime::Process(s) = &mut self.runtime {
+            s.data = dir.to_path_buf();
+            if s.settings.is_some() {
+                s.settings = Some(dir.to_path_buf());
+            }
+        }
+        self
+    }
+
+    /// For a plugin that runs as its own program: what it is started with.
+    pub fn command_line(&self) -> Option<String> {
+        match &self.runtime {
+            Runtime::Process(s) => Some(process::command_line(s).iter().map(|w| w.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" ")),
+            Runtime::Wasm(_) => None,
+        }
+    }
+
     /// The folder its `hs_settings_*` values live in, when it may keep any.
     fn settings_dir(&self) -> Option<PathBuf> {
         self.manifest.has("settings").then(|| folder().join("data").join(&self.manifest.id))
@@ -104,23 +210,39 @@ impl Plugin {
 
     /// Hands its `hs_event` one event and returns the JSON answer.
     pub fn event(&self, event: &Value, hooks: &sandbox::Hooks) -> Result<Value, String> {
-        let e = serde_json::to_vec(event).map_err(|e| e.to_string())?;
-        let out = sandbox::event(&self.module, &self.manifest.name, self.settings_dir(), &e, hooks)?;
+        let out = match &self.runtime {
+            Runtime::Wasm(module) => {
+                let e = serde_json::to_vec(event).map_err(|e| e.to_string())?;
+                sandbox::event(module, &self.manifest.name, self.settings_dir(), &e, hooks)?
+            }
+            Runtime::Process(spec) => {
+                let b = sandbox::Budget::light(0);
+                process::call(spec, process::Request::Event(event), b.time, b.output, hooks)?
+            }
+        };
         serde_json::from_slice(&out).map_err(|e| format!("The plugin {} answered with something that isn't JSON: {e}.", self.manifest.name))
     }
 
     /// Whether it answers events (`hs_event`).
     #[cfg(test)]
     pub fn has_events(&self) -> bool {
-        self.module.exports().any(|e| e.name() == "hs_event")
+        match &self.runtime {
+            Runtime::Wasm(module) => module.exports().any(|e| e.name() == "hs_event"),
+            Runtime::Process(_) => true,
+        }
     }
 
     /// Runs its `hs_run` with `input` and the checked `params` plus `_context`.
     pub fn run(&self, input: &[u8], params: &Map<String, Value>, context: Value, budget: sandbox::Budget, hooks: &sandbox::Hooks) -> Result<Vec<u8>, String> {
         let mut p = params.clone();
         p.insert("_context".into(), context);
-        let p = serde_json::to_vec(&p).map_err(|e| e.to_string())?;
-        sandbox::run(&self.module, &self.manifest.name, self.settings_dir(), input, &p, budget, hooks)
+        match &self.runtime {
+            Runtime::Wasm(module) => {
+                let p = serde_json::to_vec(&p).map_err(|e| e.to_string())?;
+                sandbox::run(module, &self.manifest.name, self.settings_dir(), input, &p, budget, hooks)
+            }
+            Runtime::Process(spec) => process::call(spec, process::Request::Run { params: &Value::Object(p), input }, budget.time, budget.output, hooks),
+        }
     }
 
 }
@@ -188,19 +310,32 @@ impl PluginSet {
         p
     }
 
-    /// Loads every `*.wasm` in a folder (not its subfolders), sorted by file name. A plugin
-    /// whose id an earlier file already has is reported, not loaded.
+    /// Loads every plugin in a folder (see `add_folder`). A plugin whose id an earlier file
+    /// already has is reported, not loaded.
     pub fn load_folder(dir: &Path) -> PluginSet {
         let mut set = PluginSet::default();
         set.add_folder(dir);
         set
     }
 
+    /// Loads every `*.wasm` file, `.hsplugin` file and unpacked package (a folder with
+    /// `manifest.json`) in a folder, and the installed packages in its `packages` folder, sorted
+    /// by name. Names that start with a dot are half-installed copies.
     pub fn add_folder(&mut self, dir: &Path) {
-        let Ok(rd) = std::fs::read_dir(dir) else { return };
-        let mut files: Vec<PathBuf> = rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("wasm"))).collect();
-        files.sort();
-        for f in files {
+        let list = |dir: &Path| -> Vec<PathBuf> {
+            let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+            let mut files: Vec<PathBuf> = rd
+                .filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|p| {
+                    let hidden = p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'));
+                    !hidden && (p.extension().is_some_and(|x| x.eq_ignore_ascii_case("wasm")) || package::is_package_file(p) || (p.is_dir() && package::is_package_folder(p)))
+                })
+                .collect();
+            files.sort();
+            files
+        };
+        for f in list(dir).into_iter().chain(list(&dir.join(PACKAGES))) {
             self.add_file(&f);
         }
     }
@@ -228,25 +363,44 @@ impl PluginSet {
         self.plugins.iter().find(|p| p.id() == id)
     }
 
-    /// Copies a plugin file into the plugins folder as `<id>.wasm`, replacing an installed
-    /// plugin with the same id.
+    /// Installs a plugin into the plugins folder, replacing an installed plugin with the same
+    /// id: a `.wasm` file is copied as `<id>.wasm`, a package (`.hsplugin` or a folder) is
+    /// unpacked to `packages/<id>`, apart from the plugins' kept values in `data`.
     pub fn install(&mut self, src: &Path) -> Result<Arc<Plugin>, String> {
         self.install_into(&folder(), src)
     }
 
     fn install_into(&mut self, dir: &Path, src: &Path) -> Result<Arc<Plugin>, String> {
-        let bytes = std::fs::read(src).map_err(|e| format!("{}: {e}", src.display()))?;
-        let target = dir.join(format!("{}.wasm", Plugin::from_bytes(&bytes, src.to_path_buf())?.id()));
-        let plugin = Arc::new(Plugin::from_bytes(&bytes, target.clone())?);
+        let package = src.is_dir() || package::is_package_file(src);
+        let (plugin, wasm_bytes) = if package {
+            let id = Plugin::from_file(src)?.id().to_owned();
+            if id.starts_with('.') {
+                return Err("A package's id can't start with a dot.".into());
+            }
+            let target = dir.join(PACKAGES).join(&id);
+            if let Some(old) = self.get(&id) {
+                old.stop();
+            }
+            package::place(src, &target)?;
+            (Arc::new(Plugin::from_folder(&target)?), None)
+        } else {
+            let bytes = std::fs::read(src).map_err(|e| format!("{}: {e}", src.display()))?;
+            let target = dir.join(format!("{}.wasm", Plugin::from_bytes(&bytes, src.to_path_buf())?.id()));
+            (Arc::new(Plugin::from_bytes(&bytes, target)?), Some(bytes))
+        };
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        // The new file first, so a failed write leaves the old plugin as it was.
+        if let Some(bytes) = wasm_bytes {
+            crate::save::write(&plugin.file, &bytes)?;
+        }
         if let Some(old) = self.get(plugin.id()).cloned() {
-            if old.file != target && old.file.starts_with(dir) {
-                let _ = std::fs::remove_file(&old.file);
+            old.stop();
+            if old.file != plugin.file && old.file.starts_with(dir) {
+                let _ = if old.file.is_dir() { std::fs::remove_dir_all(&old.file) } else { std::fs::remove_file(&old.file) };
             }
         }
-        crate::save::write(&target, &bytes)?;
         self.plugins.retain(|p| p.id() != plugin.id());
-        self.failed.retain(|(f, _)| *f != target);
+        self.failed.retain(|(f, _)| *f != plugin.file);
         self.plugins.push(Arc::clone(&plugin));
         self.plugins.sort_by(|a, b| a.manifest.name.to_lowercase().cmp(&b.manifest.name.to_lowercase()));
         Ok(plugin)
@@ -259,8 +413,9 @@ impl PluginSet {
 
     fn remove_from(&mut self, dir: &Path, id: &str) -> Result<(), String> {
         let Some(p) = self.get(id).cloned() else { return Err(format!("No plugin {id} is installed.")) };
+        p.stop();
         if p.file.starts_with(dir) {
-            std::fs::remove_file(&p.file).map_err(|e| format!("{}: {e}", p.file.display()))?;
+            if p.file.is_dir() { std::fs::remove_dir_all(&p.file) } else { std::fs::remove_file(&p.file) }.map_err(|e| format!("{}: {e}", p.file.display()))?;
             let _ = std::fs::remove_dir_all(dir.join("data").join(id));
         }
         self.plugins.retain(|q| q.id() != id);
@@ -268,22 +423,47 @@ impl PluginSet {
     }
 }
 
+/// The folder inside the plugins folder that installed packages are unpacked into.
+const PACKAGES: &str = "packages";
+
 /// What `--plugin-check` prints: whether the file is a plugin this HybridSlicer can load, and
 /// what it is, as JSON for people and agents alike.
 pub fn check_report(path: &Path) -> (bool, Value) {
-    let bytes = match std::fs::read(path) {
-        Ok(b) => b,
-        Err(e) => return (false, serde_json::json!({"ok": false, "file": path.display().to_string(), "error": e.to_string()})),
+    let package = path.is_dir() || package::is_package_file(path);
+    let mut report = serde_json::json!({"file": path.display().to_string()});
+    let loaded = if package {
+        Plugin::from_file(path)
+    } else {
+        let bytes = match std::fs::read(path) {
+            Ok(b) => b,
+            Err(e) => return (false, serde_json::json!({"ok": false, "file": path.display().to_string(), "error": e.to_string()})),
+        };
+        report["size"] = bytes.len().into();
+        if let Ok(w) = craft_wasm::inspect(&bytes) {
+            report["imports"] = w.imports.iter().map(|i| format!("{}.{} {}", i.module, i.name, i.signature)).collect();
+            report["exports"] = w.exports.iter().map(|e| format!("{} ({})", e.name, e.kind)).collect();
+        }
+        Plugin::from_bytes(&bytes, path.to_path_buf())
     };
-    let mut report = serde_json::json!({"file": path.display().to_string(), "size": bytes.len()});
-    if let Ok(w) = craft_wasm::inspect(&bytes) {
-        report["imports"] = w.imports.iter().map(|i| format!("{}.{} {}", i.module, i.name, i.signature)).collect();
-        report["exports"] = w.exports.iter().map(|e| format!("{} ({})", e.name, e.kind)).collect();
-    }
-    match Plugin::from_bytes(&bytes, path.to_path_buf()) {
+    match loaded {
         Ok(p) => {
             let m = &p.manifest;
             report["ok"] = true.into();
+            report["size"] = p.size.into();
+            report["runtime"] = serde_json::to_value(p.runtime_kind()).unwrap_or_default();
+            report["trusted"] = p.trusted().into();
+            if let Some(c) = p.command_line() {
+                report["command"] = c.into();
+            }
+            if p.runtime_kind() == manifest::RuntimeKind::Python {
+                match process::check_python(&m.runtime.python) {
+                    Ok(v) => report["python"] = v.into(),
+                    Err(e) => {
+                        report["ok"] = false.into();
+                        report["error"] = e.into();
+                    }
+                }
+            }
             report["id"] = m.id.clone().into();
             report["name"] = m.name.clone().into();
             report["version"] = m.version.clone().into();
@@ -293,7 +473,7 @@ pub fn check_report(path: &Path) -> (bool, Value) {
             report["commandAllowlist"] = m.command_allowlist.clone().into();
             report["params"] = m.params.0.iter().map(|(n, prm)| serde_json::json!({"name": n, "default": prm.default_value()})).collect();
             report["sha256"] = p.hash.clone().into();
-            (true, report)
+            (report["ok"] == true, report)
         }
         Err(e) => {
             report["ok"] = false.into();
@@ -486,6 +666,21 @@ mod tests {
         set.remove_from(&folder, "org.test.inst").unwrap();
         assert!(!p.file.exists());
         assert!(set.plugins.is_empty());
+
+        // A package goes into a folder of its own, so even the id "data" leaves the values
+        // other plugins kept alone, and it loads again after a restart.
+        let kept = folder.join("data").join("org.other").join("k");
+        std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        std::fs::write(&kept, b"v").unwrap();
+        let pkg = dir.join("pkg");
+        std::fs::create_dir_all(&pkg).unwrap();
+        std::fs::write(pkg.join("manifest.json"), manifest("data", "gcode", r#", "runtime": {"type": "wasm", "entry": "plugin.wasm"}"#)).unwrap();
+        std::fs::write(pkg.join("plugin.wasm"), module(&manifest("data", "gcode", ""), ECHO)).unwrap();
+        let p = set.install_into(&folder, &pkg).unwrap();
+        assert_eq!(p.file, folder.join("packages").join("data"));
+        assert!(kept.exists());
+        let again = PluginSet::load_folder(&folder);
+        assert_eq!((again.plugins.len(), again.failed.len()), (1, 0), "{:?}", again.failed);
         let _ = std::fs::remove_dir_all(dir);
     }
 

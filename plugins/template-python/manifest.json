@@ -1,0 +1,20 @@
+{
+  "$schema": "../../docs/plugin-manifest.schema.json",
+  "abi": 1,
+  "api": 1,
+  "id": "org.example.my-python-plugin",
+  "name": "Layer notes (Python)",
+  "version": "1.0.0",
+  "author": "Your name",
+  "description": "Writes a note into the G-code every few layers. A starting point for a plugin of your own, written in Python.",
+  "kind": "gcode",
+  "mode": "layers",
+  "runtime": {"type": "python", "entry": "main.py", "python": ">=3.8"},
+  "params": {
+    "every": {"type": "int", "min": 1, "max": 1000, "default": 10, "unit": "layers", "label": "Note every", "tip": "How many layers apart the notes are."},
+    "text": {"type": "string", "default": "Layer note", "maxLength": 80, "label": "Note", "tip": "The words of the note. The printer skips it; it only helps when you read the file."}
+  },
+  "contributes": {
+    "cards": [{"id": "main", "title": "LAYER NOTES", "where": "settings", "printer": "fdm", "params": ["every", "text"]}]
+  }
+}

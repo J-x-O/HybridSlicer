@@ -624,11 +624,13 @@ The **cut view** slices the model open so you can look at supports, walls and th
 
 # Plugins
 
-A **plugin** adds something to HybridSlicer without a new version of it: for example a pause at a height, more or less plastic for one kind of line, a slower lift after big resin layers, a new model shape or a file format of your own. A plugin is one `.wasm` file and works on every system.
+A **plugin** adds something to HybridSlicer without a new version of it: for example a pause at a height, more or less plastic for one kind of line, a slower lift after big resin layers, a new model shape or a file format of your own. A plugin is usually one `.wasm` file and works on every system; some come as a `.hsplugin` package.
 
 ## Installing and removing plugins
 
-**Install** a plugin with **Plugins › Install plugin…**, or drop its file on the window. A plugin that wants to do more than its own work (add menu items, run commands, keep values of its own) shows what it may do first, and is installed only when you agree. Plugins run in a sandbox: they can't read or change your files, use the network or see the rest of the program.
+**Install** a plugin with **Plugins › Install plugin…**, or drop its file on the window. A plugin that wants to do more than its own work (add menu items, run commands, keep values of its own) shows what it may do first, and is installed only when you agree. Plugins in `.wasm` files run in a sandbox: they can't read or change your files, use the network or see the rest of the program.
+
+A `.hsplugin` package may instead hold a program for your computer or a Python script. Those are faster and can do more, but they run like any program you start: they can read and change your files and use the network. Installing one always shows a warning and the program it will run; install it only if you trust where it comes from. Python plugins run with the Python set under **File › Preferences › Plugins** (empty uses `python3`, or `py -3` on Windows).
 
 **Plugins › Manage plugins…** lists what is installed, with what kind of plugin each one is, and removes plugins. It also lists any plugin files that didn't load, with the reason. **Plugins › Reload plugins** reads the plugins folder again after you copied files into it by hand.
 
