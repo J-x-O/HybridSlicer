@@ -5,6 +5,7 @@
 // it, and closing one can't take the slicer down with it.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod adapter;
 mod agent;
 mod app;
 mod bench;
@@ -279,6 +280,7 @@ fn main() {
     // it. Prefer the dedicated graphics card when a computer has two.
     let mut setup = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
     setup.power_preference = wgpu::PowerPreference::HighPerformance;
+    setup.native_adapter_selector = Some(adapter::selector());
     setup.device_descriptor = Arc::new(|adapter| wgpu::DeviceDescriptor {
         label: Some("hybridslicer"),
         required_limits: adapter.limits(),

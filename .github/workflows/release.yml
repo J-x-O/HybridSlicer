@@ -391,7 +391,9 @@ jobs:
 
   # Starts the AppImage the way the AppImage catalogue (appimage.github.io) tests it: a
   # fresh Ubuntu 22.04 without our build libraries, a small virtual screen with no graphics
-  # card, and a sandbox with no network. The program must show a window within 30 seconds.
+  # card (Mesa's software OpenGL and Vulkan), and a sandbox with no network. The program must
+  # show a window within 30 seconds, and the window must show something: one colour means it
+  # didn't draw (as with Mesa 23.2's software Vulkan up to 0.34.0).
   appimage-test:
     name: AppImage start test
     needs: package
@@ -412,7 +414,7 @@ jobs:
       - name: Test tools (as the catalogue installs them)
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb icewm xdotool x11-utils imagemagick libgl1-mesa-dri mesa-utils libfuse2 firejail
+          sudo apt-get install -y xvfb icewm xdotool x11-utils imagemagick libgl1-mesa-dri mesa-utils libvulkan1 mesa-vulkan-drivers libfuse2 firejail
 
       - name: Start the AppImage
         shell: bash
@@ -442,6 +444,12 @@ jobs:
             exit 1
           fi
           echo "A window appeared after about $i seconds"
+          colours=$(convert screen.png -format '%k' info: || echo 0)
+          echo "The screen shows $colours colours"
+          if [ "$colours" -lt 100 ]; then
+            echo "::error::The window is empty ($colours colours): the program didn't draw it"
+            exit 1
+          fi
 
       - name: Keep the screen picture and log
         if: always()
