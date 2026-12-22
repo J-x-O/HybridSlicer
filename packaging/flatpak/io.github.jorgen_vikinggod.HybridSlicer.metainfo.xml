@@ -67,6 +67,12 @@
     <display_length compare="ge">1000</display_length>
   </requires>
   <releases>
+    <release version="0.35.0" date="2026-12-22">
+      <description>
+        <p>Support fins: thin walls under overhangs that grip the part with one-layer tines and snap off clean, from Support Fins by gittrahan, as a plugin. Plugins can now be Python scripts or programs of their own, add support types whose supports show on the plate before slicing, and add tools that draw on the plate. Printer instructions without a support plugin are the same as in 0.34.1.</p>
+      </description>
+      <url>https://github.com/Jorgen-VikingGod/HybridSlicer/releases/tag/v0.35.0</url>
+    </release>
     <release version="0.34.1" date="2026-12-22">
       <description>
         <p>The window shows on computers without a graphics card, where it could stay black. A narrow window folds its menus instead of crowding the top bar, and moving the view with the right button no longer opens the right-click menu. Printer instructions are the same as in 0.34.0.</p>
