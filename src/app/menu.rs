@@ -186,17 +186,23 @@ impl App {
     /// any command of the bar (at most 15 found, above the menu's own entries).
     /// It gets the room its titles took last frame, so the
     /// mode switches follow right after it; what is chosen comes back through the runtime.
-    pub(super) fn menu_bar_ui(&mut self, ui: &mut egui::Ui) {
-        let id = egui::Id::NULL.with("menu_bar_width");
-        let width = ui.ctx().data(|d| d.get_temp::<f32>(id)).unwrap_or(300.0);
+    /// The menu bar in at most `room` points: the menus that don't fit fold into "…", or all into one
+    /// "Menu" when even that is too much (craft-menu does the folding).
+    pub(super) fn menu_bar_ui(&mut self, ui: &mut egui::Ui, room: f32) {
+        let id = menu_natural_id();
+        let width = menu_natural(ui.ctx()).min(room.max(0.0));
         let height = ui.available_height();
         let keyboard = self.capturing.is_none();
         let shown = ui
-            .allocate_ui_with_layout(egui::vec2(width, height), egui::Layout::left_to_right(egui::Align::Center), |ui| MenuBarUi::new(&self.craft.bar).help_search(true).keyboard(keyboard).show(ui))
+            .allocate_ui_with_layout(egui::vec2(width, height), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                // In a stack, the bar folds the menus that don't fit its width into "…".
+                use craft_ui::contract::ShowContainer as _;
+                craft_ui::layout_components::Stack::new().show(ui, |ui, _| MenuBarUi::new(&self.craft.bar).help_search(true).keyboard(keyboard).show(ui)).inner
+            })
             .inner;
-        let titles = shown.titles.width();
-        if titles.is_finite() && titles > 0.0 && (titles - width).abs() > 0.5 {
-            ui.ctx().data_mut(|d| d.insert_temp(id, titles));
+        let natural = shown.map_or(0.0, |s| s.natural);
+        if natural.is_finite() && natural > 0.0 && (natural - menu_natural(ui.ctx())).abs() > 0.5 {
+            ui.ctx().data_mut(|d| d.insert_temp(id, natural));
             ui.ctx().request_repaint();
         }
     }
@@ -361,3 +367,11 @@ mod tests {
     }
 }
 
+fn menu_natural_id() -> egui::Id {
+    egui::Id::NULL.with("menu_bar_width")
+}
+
+/// The width the menu titles take side by side, as the bar measured it last.
+pub(super) fn menu_natural(ctx: &egui::Context) -> f32 {
+    ctx.data(|d| d.get_temp::<f32>(menu_natural_id())).unwrap_or(300.0)
+}

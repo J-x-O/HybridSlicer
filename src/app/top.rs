@@ -207,12 +207,13 @@ impl App {
     }
 
     /// The row's content. When the window is narrow, it gives way in this order: the open
-    /// project's name and the note about changed settings take only the room that is left, and
-    /// then the app's name goes, leaving its icon. The menus, the switches and Slice always stay.
+    /// project's name and the note about changed settings take only the room that is left, then
+    /// the app's name goes, leaving its icon, and then the menus fold into "…" or one "Menu". The
+    /// switches, Slice and Save always stay.
     fn top_row(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let start = ui.cursor().min.x;
         let room = ui.available_width();
-        // The width the row needed last frame without the app's name.
+        // The width the row needed last frame without the app's name and the menus.
         let needed_id = egui::Id::NULL.with("top_row_needed");
         let needed = ctx.data(|d| d.get_temp::<f32>(needed_id)).unwrap_or(0.0);
         let spacing = ui.spacing().item_spacing.x;
@@ -221,12 +222,15 @@ impl App {
 
         let (rect, _) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
         draw_icon(ui.painter(), rect, Icon::Layers, self.accent());
-        let show_brand = needed + brand_width <= room;
+        let menus = super::menu::menu_natural(ctx);
+        let show_brand = needed + menus + brand_width <= room;
         if show_brand {
             ui.label(RichText::new(brand).size(15.0).strong());
         }
         ui.add_space(8.0);
-        self.menu_bar_ui(ui);
+        let menu_start = ui.cursor().min.x;
+        self.menu_bar_ui(ui, room - needed - if show_brand { brand_width } else { 0.0 });
+        let menu_used = ui.cursor().min.x - menu_start;
         ui.add_space(14.0);
 
         let accent = self.accent();
@@ -241,7 +245,7 @@ impl App {
         let accent = self.accent();
         segmented(ui, &mut stage, &[(Stage::Prepare, "Prepare"), (Stage::Preview, "Preview")], accent);
         self.stage = stage;
-        let left = ui.cursor().min.x - start - if show_brand { brand_width } else { 0.0 };
+        let left = ui.cursor().min.x - start - menu_used - if show_brand { brand_width } else { 0.0 };
 
         let right = ui
             .with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -314,27 +318,8 @@ impl App {
             .frame(egui::Frame::new().fill(ui_bar()).corner_radius(super::frame::bottom_corners(ui.ctx())).inner_margin(egui::Margin::symmetric(10, 0)))
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
-                    let mut cancel = false;
-                    if let Some(job) = &self.job {
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(180.0, 8.0), Sense::hover());
-                        ui.painter().rect_filled(rect, 4.0, ui_panel_2());
-                        let f = job.progress.fraction();
-                        let mut fill = rect;
-                        fill.set_width(rect.width() * f);
-                        ui.painter().rect_filled(fill, 4.0, self.accent());
-                        ui.label(RichText::new(job.progress.text()).small());
-                        if ui.small_button(crate::i18n::tr("Cancel")).clicked() {
-                            cancel = true;
-                        }
-                    } else if let Some(hint) = self.current_hint() {
-                        ui.label(RichText::new(hint).small().color(ui_dim()));
-                    }
-                    if cancel {
-                        if let Some(job) = &mut self.job {
-                            job.cancelled = true;
-                            job.progress.cancel();
-                        }
-                    }
+                    // The facts on the right first; the hint or the progress takes the room left of
+                    // them, and a hint too long for it is cut short.
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let ave = self.frame_times.iter().sum::<f32>() / 30.0;
                         let fps = if ave > 0.0 { 1.0 / ave } else { 0.0 };
@@ -342,6 +327,30 @@ impl App {
                         ui.label(RichText::new(&self.gpu_label).small().color(ui_faint()));
                         let tris: usize = self.plate().objects.iter().map(|o| o.mesh.t.len()).sum();
                         ui.label(RichText::new(format!("{} triangles", group_digits(tris))).small().color(ui_faint()));
+                        ui.add_space(12.0);
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            let mut cancel = false;
+                            if let Some(job) = &self.job {
+                                let (rect, _) = ui.allocate_exact_size(Vec2::new(180.0, 8.0), Sense::hover());
+                                ui.painter().rect_filled(rect, 4.0, ui_panel_2());
+                                let f = job.progress.fraction();
+                                let mut fill = rect;
+                                fill.set_width(rect.width() * f);
+                                ui.painter().rect_filled(fill, 4.0, self.accent());
+                                ui.label(RichText::new(job.progress.text()).small());
+                                if ui.small_button(crate::i18n::tr("Cancel")).clicked() {
+                                    cancel = true;
+                                }
+                            } else if let Some(hint) = self.current_hint() {
+                                ui.add(egui::Label::new(RichText::new(hint).small().color(ui_dim())).truncate()).on_hover_text(hint);
+                            }
+                            if cancel {
+                                if let Some(job) = &mut self.job {
+                                    job.cancelled = true;
+                                    job.progress.cancel();
+                                }
+                            }
+                        });
                     });
                 });
             });
