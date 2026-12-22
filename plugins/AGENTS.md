@@ -13,14 +13,15 @@ can't be done in the sandbox: see "Python or a native program" at the end.
    `examples/big-layer-care` for one that changes resin layers, `examples/stair-steps` for one
    that makes a model, `examples/subdivide` for one that changes a model,
    `examples/numbered-gcode` or `examples/png-stack` for a file format,
-   `examples/cube-maker` for one that only adds a card, menu items or buttons. Rename the package in `Cargo.toml`, and keep
+   `examples/cube-maker` for one that only adds a card, menu items or buttons,
+   `examples/pillars` (Python) for one that builds supports. Rename the package in `Cargo.toml`, and keep
    the path to `sdk` pointing at this folder's `sdk`.
 2. Edit `manifest.json` (its `$schema` line lets an editor check it against
    `docs/plugin-manifest.schema.json`; fix the path if you moved the folder):
    - a reverse-DNS `id` of your own (`org.yourname.thing`), a `name` people understand, and
      `version` `1.0.0`;
-   - the `kind`: `gcode`, `fdm-layers`, `resin-layers`, `generator`, `mesh-tool`, `exporter`
-     or `ui`;
+   - the `kind`: `gcode`, `fdm-layers`, `resin-layers`, `generator`, `mesh-tool`, `exporter`,
+     `support` (with `"printer": "fdm"`) or `ui`;
    - `params` for every value the person may set, each with a `label`, a `tip`, a `default`
      and a range;
    - a card in `contributes.cards` that lists those params, so they show in the print

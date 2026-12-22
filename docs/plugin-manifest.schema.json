@@ -64,7 +64,8 @@
         "generator",
         "mesh-tool",
         "exporter",
-        "ui"
+        "ui",
+        "support"
       ]
     },
     "mode": {
@@ -155,7 +156,7 @@
         "both"
       ],
       "default": "both",
-      "description": "Only for kind exporter, where it must be fdm or resin."
+      "description": "Only for kind exporter, where it must be fdm or resin, and kind support, where it must be fdm."
     },
     "runtime": {
       "type": "object",

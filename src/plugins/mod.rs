@@ -550,6 +550,18 @@ pub mod testing {
     pub const ECHO: &str = r#"(func (export "hs_run") (param $in i32) (param $len i32) (param $p i32) (param $plen i32) (result i64)
     (i64.or (i64.shl (i64.extend_i32_u (local.get $len)) (i64.const 32)) (i64.extend_i32_u (local.get $in))))"#;
 
+    /// `hs_run` that always answers `bytes` (at most 60 KiB), whatever it is given.
+    pub fn answering(bytes: &[u8]) -> String {
+        assert!(bytes.len() < 60 * 1024);
+        let escaped: String = bytes.iter().map(|b| format!("\\{b:02x}")).collect();
+        format!(
+            r#"(data (i32.const 1024) "{escaped}")
+  (func (export "hs_run") (param $in i32) (param $len i32) (param $p i32) (param $plen i32) (result i64)
+    (i64.const {}))"#,
+            ((bytes.len() as i64) << 32) | 1024
+        )
+    }
+
     pub fn manifest(id: &str, kind: &str, extra: &str) -> String {
         format!(r#"{{"abi": 1, "id": "{id}", "name": "{id}", "version": "1.0.0", "kind": "{kind}"{extra}}}"#)
     }

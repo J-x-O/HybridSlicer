@@ -107,6 +107,77 @@ pub(super) struct PartLayers {
     modifiers: Vec<(crate::profiles::ModifierPart, Vec<Region>)>,
 }
 
+/// The supports a support plugin built for one model, cut into layers: the pieces that print
+/// like the model, and those that print as support and as its interface.
+#[derive(Default)]
+pub(super) struct AddedLayers {
+    part: Vec<Region>,
+    body: Vec<Region>,
+    interface: Vec<Region>,
+}
+
+impl AddedLayers {
+    /// Pieces that print like the model are cut where the model is (`zs_cut`), the others at
+    /// the middle of each layer like the rest of the supports.
+    fn new(o: &super::JobObject, zs_cut: &[f64], zs_mid: &[f64]) -> AddedLayers {
+        use crate::plugins::hooks::support::Role;
+        let mut out = AddedLayers::default();
+        if o.no_support {
+            return out;
+        }
+        for (role, mesh) in &o.added {
+            let (into, zs) = match role {
+                Role::Part => (&mut out.part, zs_cut),
+                Role::Support => (&mut out.body, zs_mid),
+                Role::Interface => (&mut out.interface, zs_mid),
+            };
+            let (loops, _) = slice_mesh(mesh, zs);
+            let layers: Vec<Region> = loops.iter().map(|ls| geom::union(&ls.iter().map(|l| geom::path_from(l)).collect::<Region>())).collect();
+            if into.is_empty() {
+                *into = layers;
+            } else {
+                for (a, b) in into.iter_mut().zip(layers) {
+                    *a = geom::union2(a, &b);
+                }
+            }
+        }
+        out
+    }
+
+    /// Joins the pieces that print like the model to its outlines.
+    fn join_part(&self, slices: &mut [Region]) {
+        for (s, a) in slices.iter_mut().zip(&self.part) {
+            if !a.is_empty() {
+                *s = geom::union2(s, a);
+            }
+        }
+    }
+
+    /// Adds the support pieces to the model's support layers, outside the model (`slices`),
+    /// the interface winning where the two overlap.
+    fn join_support(&self, support: &mut [SupportLayer], slices: &[Region]) {
+        for (i, s) in support.iter_mut().enumerate() {
+            let iface = self.interface.get(i).filter(|r| !r.is_empty());
+            let body = self.body.get(i).filter(|r| !r.is_empty());
+            if iface.is_none() && body.is_none() {
+                continue;
+            }
+            let model = slices.get(i).cloned().unwrap_or_default();
+            if let Some(r) = iface {
+                s.interface = geom::diff(&geom::union2(&s.interface, r), &model);
+                s.body = geom::diff(&s.body, r);
+            }
+            if let Some(r) = body {
+                let r = match iface {
+                    Some(f) => geom::diff(r, f),
+                    None => r.clone(),
+                };
+                s.body = geom::diff(&geom::union2(&s.body, &r), &model);
+            }
+        }
+    }
+}
+
 impl PartLayers {
     pub(super) fn new(o: &super::JobObject, zs: &[f64]) -> PartLayers {
         use crate::profiles::PartKind;
@@ -1229,17 +1300,21 @@ pub fn build_plan(job: &FdmJob, progress: &Progress) -> Result<Plan, String> {
     let mut stitched = 0;
     // Per object: the outlines of its added parts on every layer.
     let all_parts: Vec<PartLayers> = job.objects.iter().map(|o| PartLayers::new(o, &zs_mid)).collect();
-    for (o, parts) in job.objects.iter().zip(&all_parts) {
+    // Per object: what a support plugin built, on every layer.
+    let all_added: Vec<AddedLayers> = job.objects.iter().map(|o| AddedLayers::new(o, &zs_cut, &zs_mid)).collect();
+    for ((o, parts), added) in job.objects.iter().zip(&all_parts).zip(&all_added) {
         if let Some(ready) = &o.slices {
             // A painted piece: its outlines were cut when the model was split.
             let mut slices = ready.as_ref().clone();
             parts.cut(&mut slices);
+            added.join_part(&mut slices);
             all_slices.push(slices);
             all_forced.push(Vec::new());
             continue;
         }
         let (mut slices, forced) = object_slices(&o.mesh, &zs_cut, p, job.printer.nozzle_for(o.extruder) as f64);
         parts.cut(&mut slices);
+        added.join_part(&mut slices);
         if p.make_printable {
             let heights: Vec<f64> = layers.iter().map(|l| l.height).collect();
             make_printable(&mut slices, &heights, p.printable_angle as f64, p.printable_hole as f64);
@@ -1297,9 +1372,11 @@ pub fn build_plan(job: &FdmJob, progress: &Progress) -> Result<Plan, String> {
         let forced_angles = &all_forced[oi];
         let parts = &all_parts[oi];
         // Skins and overhangs look at the whole model, not just this colour.
-        let cut_cover: Option<Vec<Region>> = obj.cover.as_deref().filter(|_| !parts.negative.is_empty()).map(|c| {
+        let added = &all_added[oi];
+        let cut_cover: Option<Vec<Region>> = obj.cover.as_deref().filter(|_| !parts.negative.is_empty() || !added.part.is_empty()).map(|c| {
             let mut c = c.clone();
             parts.cut(&mut c);
+            added.join_part(&mut c);
             c
         });
         let cover: &Vec<Region> = cut_cover.as_ref().or(obj.cover.as_deref()).unwrap_or(slices);
@@ -1317,7 +1394,7 @@ pub fn build_plan(job: &FdmJob, progress: &Progress) -> Result<Plan, String> {
         if !obj.no_support {
             parts.add_support_marks(&mut painted, n);
         }
-        let support_task = if obj.no_support || (matches!(p.support, crate::profiles::SupportKind::None) && !painted.any_enforcer()) {
+        let support_task = if obj.no_support || (matches!(p.support, crate::profiles::SupportKind::None | crate::profiles::SupportKind::Plugin) && !painted.any_enforcer()) {
             None
         } else {
             // The groundwork is parallel, so it goes first with every core.
@@ -1799,10 +1876,11 @@ pub fn build_plan(job: &FdmJob, progress: &Progress) -> Result<Plan, String> {
                 }
             })
             .collect();
-        let support_layers = match support_task {
+        let mut support_layers = match support_task {
             Some(task) => task.join().map_err(|_| "Planning the supports failed.".to_string())?,
             None => vec![SupportLayer::default(); n],
         };
+        added.join_support(&mut support_layers, slices);
         lap("supports planned");
         let mut layer_plans = layer_plans;
         // The lightning base: what each interface needs held up, carried down and narrowing.

@@ -731,6 +731,14 @@ impl App {
                         crate::exit(2);
                     }
                 }
+                // A support plugin becomes the support type.
+                Ok(p) if p.manifest.kind == crate::plugins::manifest::Kind::Support => {
+                    let p = app.plugins.add_for_this_run(p);
+                    let u = crate::profiles::PluginUse { enabled: false, params: opts.plugin_params.clone() };
+                    app.fdm_process.support = SupportKind::Plugin;
+                    app.fdm_process.support_plugin = p.id().to_string();
+                    app.fdm_process.plugins.insert(p.id().to_string(), u);
+                }
                 Ok(p) => {
                     let p = app.plugins.add_for_this_run(p);
                     let u = crate::profiles::PluginUse { enabled: true, params: opts.plugin_params.clone() };

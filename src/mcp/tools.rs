@@ -464,7 +464,7 @@ fn calibration_parts(name: &str, filament: &Filament, printer: &FdmPrinter) -> R
 
 pub fn slice_filament(state: &mut State, args: &Value) -> Result<Output, String> {
     use crate::plugins::manifest::Kind;
-    let steps = plugin_steps(args, &[Kind::Gcode, Kind::FdmLayers, Kind::Exporter], "filament")?;
+    let steps = plugin_steps(args, &[Kind::Gcode, Kind::FdmLayers, Kind::Exporter, Kind::Support], "filament")?;
     let cat = Catalogue::load();
     let printer = with_settings(&pick(&cat.fdm_printers, text(args, "printer"), |p| &p.name, "filament printer")?, args.get("printer_settings"), "printer_settings")?;
     let mut process = with_settings(&pick(&cat.fdm_processes, text(args, "profile"), |p| &p.name, "print profile")?, args.get("profile_settings"), "profile_settings")?;
@@ -476,6 +476,11 @@ pub fn slice_filament(state: &mut State, args: &Value) -> Result<Output, String>
             "organic" => SupportKind::Organic,
             _ => return Err("supports must be none, normal, tree or organic".into()),
         };
+    }
+    // A support plugin among the plugins builds the supports.
+    if let Some(s) = steps.iter().find(|s| s.plugin.manifest.kind == Kind::Support) {
+        process.support = SupportKind::Plugin;
+        process.support_plugin = s.plugin.id().to_string();
     }
     if let Some(h) = number(args, "layer_height") {
         process.layer_height = h as f32;
@@ -645,7 +650,7 @@ fn plugin_steps(args: &Value, kinds: &[crate::plugins::manifest::Kind], printer:
         } else {
             return Err("each plugin needs a path or an id".into());
         };
-        if !kinds.contains(&plugin.manifest.kind) || (plugin.manifest.kind == crate::plugins::manifest::Kind::Exporter && !plugin.manifest.printer.shows(printer == "resin")) {
+        if !kinds.contains(&plugin.manifest.kind) || (matches!(plugin.manifest.kind, crate::plugins::manifest::Kind::Exporter | crate::plugins::manifest::Kind::Support) && !plugin.manifest.printer.shows(printer == "resin")) {
             return Err(format!("{} is a {} plugin and can't be used when slicing for a {printer} printer", plugin.manifest.name, plugin.manifest.kind.label().to_lowercase()));
         }
         let given = item.get("params").and_then(Value::as_object).cloned().unwrap_or_default();

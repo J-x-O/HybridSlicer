@@ -896,6 +896,10 @@ impl App {
         // The plugin files too, so a changed plugin makes the last slice out of date.
         let uses = if self.resin() { &self.resin_process.plugins } else { &self.fdm_process.plugins };
         h = hash_text(&crate::plugins::fingerprint(&self.plugins, uses), h);
+        // And the support plugin's file, when it builds the supports.
+        if !self.resin() && self.fdm_process.support == crate::profiles::SupportKind::Plugin {
+            h = hash_text(self.plugins.get(&self.fdm_process.support_plugin).map(|p| p.hash.as_str()).unwrap_or("missing"), h);
+        }
         h
     }
 
@@ -936,13 +940,25 @@ impl App {
             layer_actions: self.plate().layer_actions.clone(),
             thumbnails: Vec::new(),
         };
-        let (steps, plugin_notes) = match crate::plugins::steps(&self.plugins, &self.fdm_process.plugins, &[crate::plugins::manifest::Kind::Gcode, crate::plugins::manifest::Kind::FdmLayers]) {
+        let (mut steps, mut plugin_notes) = match crate::plugins::steps(&self.plugins, &self.fdm_process.plugins, &[crate::plugins::manifest::Kind::Gcode, crate::plugins::manifest::Kind::FdmLayers]) {
             Ok(s) => s,
             Err(e) => {
                 self.toasts.push(Toast { text: e, kind: ToastKind::Bad, until: f64::MAX });
                 return;
             }
         };
+        if self.fdm_process.support == crate::profiles::SupportKind::Plugin {
+            match crate::plugins::hooks::support::step(&self.plugins, &self.fdm_process.support_plugin, &self.fdm_process.plugins, false) {
+                Ok((step, note)) => {
+                    steps.extend(step);
+                    plugin_notes.extend(note);
+                }
+                Err(e) => {
+                    self.toasts.push(Toast { text: e, kind: ToastKind::Bad, until: f64::MAX });
+                    return;
+                }
+            }
+        }
         let fingerprint = self.current_fingerprint();
         let tint = self.filaments[0].color;
         self.spawn_job("Slicing", move |progress| {

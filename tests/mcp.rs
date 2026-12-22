@@ -259,5 +259,21 @@ fn an_agent_can_check_list_and_slice_with_plugins() {
     let r = c.tool("slice_resin", json!({"models": [model], "plugins": [{"id": "org.example.nothing"}]}));
     assert_eq!(r["isError"], true);
     assert!(r["content"][0]["text"].as_str().unwrap().contains("plugins_list"), "{r}");
+
+    // The Pillar supports example, a support plugin in Python, builds the supports; a cube has
+    // nothing to hold up, and the plugin says so.
+    if std::process::Command::new("python3").arg("--version").output().is_ok_and(|o| o.status.success()) {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let pillars = dir.join("pillars");
+        std::fs::create_dir_all(&pillars).unwrap();
+        for f in ["manifest.json", "main.py"] {
+            std::fs::copy(root.join("plugins/examples/pillars").join(f), pillars.join(f)).unwrap();
+        }
+        std::fs::copy(root.join("plugins/sdk-python/hybridslicer_plugin.py"), pillars.join("hybridslicer_plugin.py")).unwrap();
+        let r = c.tool("slice_filament", json!({"models": [model], "plugins": [{"path": pillars.display().to_string(), "params": {"spacing": 5}}]}));
+        assert_eq!(r["isError"], false, "{r}");
+        assert_eq!(r["structuredContent"]["plugins"][0]["params"]["spacing"], 5.0, "{r}");
+        assert!(r["structuredContent"]["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("Nothing faces down")), "{r}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

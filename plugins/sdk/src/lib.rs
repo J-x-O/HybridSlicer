@@ -156,6 +156,91 @@ impl Mesh {
     }
 }
 
+/// How a piece of a support plugin's answer prints.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    /// Like the model, with walls and infill, and joined to it where they touch.
+    Part = 0,
+    /// As support: the support pattern, with the support filament.
+    Support = 1,
+    /// As the dense support right under the model.
+    Interface = 2,
+}
+
+/// What a support plugin is told about the print besides the model: the header of its `HSS1`
+/// input. `levels` are the tops of the print's layers in mm.
+pub struct SupportJob(pub Value);
+
+impl SupportJob {
+    pub fn levels(&self) -> Vec<f64> {
+        self.0.get("levels").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_f64).collect()).unwrap_or_default()
+    }
+
+    /// A number in the header: `layer_height`, `first_layer_height`, `nozzle`, `line_width`,
+    /// `xy_gap`.
+    pub fn number(&self, name: &str) -> f64 {
+        self.0.get(name).and_then(Value::as_f64).unwrap_or(0.0)
+    }
+}
+
+/// What a support plugin answers for one model: pieces in plate coordinates, each with its
+/// role, and warnings for the person.
+#[derive(Default)]
+pub struct Supports {
+    pub pieces: Vec<(Mesh, Role)>,
+    pub warnings: Vec<String>,
+}
+
+impl Supports {
+    pub fn add(&mut self, mesh: Mesh, role: Role) -> &mut Self {
+        self.pieces.push((mesh, role));
+        self
+    }
+
+    /// The host's `HSO1` form.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut whole = Mesh::default();
+        let mut roles = Vec::new();
+        for (m, role) in &self.pieces {
+            let base = whole.vertices.len() as u32;
+            whole.vertices.extend_from_slice(&m.vertices);
+            whole.triangles.extend(m.triangles.iter().map(|t| [t[0] + base, t[1] + base, t[2] + base]));
+            roles.extend(std::iter::repeat_n(*role as u8, m.triangles.len()));
+        }
+        let head = json!({"warnings": self.warnings}).to_string();
+        let mut out = b"HSO1".to_vec();
+        out.extend_from_slice(&(head.len() as u32).to_le_bytes());
+        out.extend_from_slice(head.as_bytes());
+        if whole.triangles.is_empty() {
+            out.extend_from_slice(&0u32.to_le_bytes());
+        } else {
+            out.extend_from_slice(&2u32.to_le_bytes());
+            for blob in [whole.to_bytes(), roles] {
+                out.extend_from_slice(&(blob.len() as u32).to_le_bytes());
+                out.extend_from_slice(&blob);
+            }
+        }
+        out
+    }
+}
+
+/// Reads a support plugin's `HSS1` input: what it is told, and the model.
+pub fn read_support_input(b: &[u8]) -> Result<(SupportJob, Mesh), String> {
+    let word = |at: usize| -> Result<usize, String> { b.get(at..at + 4).map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]) as usize).ok_or_else(|| "the input ends early".to_string()) };
+    if b.len() < 8 || &b[0..4] != b"HSS1" {
+        return Err("not an HSS1 input".into());
+    }
+    let head_len = word(4)?;
+    let header: Value = serde_json::from_slice(b.get(8..8 + head_len).ok_or("the input ends early")?).map_err(|e| e.to_string())?;
+    let at = 8 + head_len;
+    if word(at)? < 1 {
+        return Err("the input has no model".into());
+    }
+    let len = word(at + 4)?;
+    let mesh = Mesh::from_bytes(b.get(at + 8..at + 8 + len).ok_or("the input ends early")?)?;
+    Ok((SupportJob(header), mesh))
+}
+
 /// The input of a resin file format's `file` phase: the header (with `layer_sizes`, the size of
 /// each layer as the `layer` phase encoded it) and one blob, the thumbnail's RGB pixels (empty
 /// without one).
@@ -262,6 +347,12 @@ pub mod rt {
         let p = values(params)?;
         let m = super::Mesh::from_bytes(input).map_err(|e| Failure(NOT_TEXT, e))?;
         run(m, &p).map(|m| m.to_bytes()).map_err(failed)
+    }
+
+    pub fn support(input: &[u8], params: &[u8], run: fn(super::Mesh, &super::SupportJob, &super::Params) -> Result<super::Supports, String>) -> Result<Vec<u8>, Failure> {
+        let p = values(params)?;
+        let (job, m) = super::read_support_input(input).map_err(|e| Failure(NOT_TEXT, e))?;
+        run(m, &job, &p).map(|s| s.to_bytes()).map_err(failed)
     }
 
     pub fn bytes_run(input: &[u8], params: &[u8], run: fn(&[u8], &super::Params) -> Result<Vec<u8>, String>) -> Result<Vec<u8>, Failure> {
@@ -578,6 +669,15 @@ macro_rules! mesh_tool_plugin {
     };
 }
 
+/// Makes a plugin of kind `support`: `run` gets one model where it prints, what the print is
+/// like (`SupportJob`) and the values, and returns the `Supports` it built.
+#[macro_export]
+macro_rules! support_plugin {
+    (manifest = $path:literal, run = $run:path) => {
+        $crate::plugin_run!($path, $crate::rt::support, $run);
+    };
+}
+
 /// Makes a plugin of kind `exporter`: `run` gets the input bytes and the values (with
 /// `_context`, whose `phase` is `file`, or `layer` for each layer of a resin print) and returns
 /// the bytes to write.
@@ -676,5 +776,39 @@ mod tests {
         assert!(p.flag("on").unwrap());
         assert_eq!(p.choice("cmd").unwrap(), "M600");
         assert!(p.number("cmd").is_err());
+    }
+
+    /// A support plugin's answer has the host's form: the pieces as one model, one role byte
+    /// per triangle, and no parts at all when there are no supports.
+    #[test]
+    fn supports_answer_in_the_host_form() {
+        let tri = Mesh { vertices: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], triangles: vec![[0, 1, 2]] };
+        let mut s = Supports::default();
+        s.add(tri.clone(), Role::Support).add(tri.clone(), Role::Part);
+        let b = s.to_bytes();
+        assert_eq!(&b[0..4], b"HSO1");
+        let head = u32::from_le_bytes(b[4..8].try_into().unwrap()) as usize;
+        let mut at = 8 + head;
+        assert_eq!(u32::from_le_bytes(b[at..at + 4].try_into().unwrap()), 2);
+        at += 4;
+        let len = u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+        let m = Mesh::from_bytes(&b[at + 4..at + 4 + len]).unwrap();
+        assert_eq!(m.triangles, vec![[0, 1, 2], [3, 4, 5]]);
+        at += 4 + len;
+        assert_eq!(&b[at..], &[2, 0, 0, 0, 1, 0]);
+        let empty = Supports::default().to_bytes();
+        assert_eq!(&empty[empty.len() - 4..], &[0, 0, 0, 0]);
+
+        // And its input comes apart again.
+        let model = tri.to_bytes();
+        let head = br#"{"levels":[0.2,0.4]}"#;
+        let mut input = b"HSS1".to_vec();
+        input.extend_from_slice(&(head.len() as u32).to_le_bytes());
+        input.extend_from_slice(head);
+        input.extend_from_slice(&1u32.to_le_bytes());
+        input.extend_from_slice(&(model.len() as u32).to_le_bytes());
+        input.extend_from_slice(&model);
+        let (job, m) = read_support_input(&input).unwrap();
+        assert_eq!((job.levels(), m), (vec![0.2, 0.4], tri));
     }
 }

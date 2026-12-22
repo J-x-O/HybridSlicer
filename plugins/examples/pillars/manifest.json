@@ -1,0 +1,24 @@
+{
+  "$schema": "../../../docs/plugin-manifest.schema.json",
+  "abi": 1,
+  "api": 1,
+  "id": "org.hybridslicer.example.pillars",
+  "name": "Pillar supports (Python example)",
+  "version": "1.0.0",
+  "author": "HybridSlicer",
+  "description": "Square pillars under every overhang, standing on the plate or on the model below. An example of a support plugin written in Python.",
+  "kind": "support",
+  "printer": "fdm",
+  "runtime": {"type": "python", "entry": "main.py", "python": ">=3.8"},
+  "params": {
+    "angle": {"type": "number", "min": 5, "max": 85, "default": 45, "unit": "°", "label": "Support from angle", "tip": "Surfaces shallower than this get pillars."},
+    "spacing": {"type": "number", "min": 2, "max": 30, "default": 8, "unit": "mm", "label": "Pillar spacing", "tip": "How far apart the pillars stand."},
+    "size": {"type": "number", "min": 2, "max": 15, "default": 4, "unit": "mm", "label": "Pillar size", "tip": "How wide each pillar is. It is filled with the support pattern at the support spacing, so make it a few lines wide."}
+  },
+  "translations": {
+    "de": {"Pillar supports (Python example)": "Säulenstützen (Python-Beispiel)", "Support from angle": "Stützen ab Winkel", "Surfaces shallower than this get pillars.": "Flächen, die flacher sind, bekommen Säulen.", "Pillar spacing": "Säulenabstand", "How far apart the pillars stand.": "Wie weit die Säulen auseinander stehen.", "Pillar size": "Säulengröße", "How wide each pillar is. It is filled with the support pattern at the support spacing, so make it a few lines wide.": "Wie breit jede Säule ist. Sie wird mit dem Stützmuster im Stützabstand gefüllt, also mach sie ein paar Linien breit.", "PILLARS": "SÄULEN"}
+  },
+  "contributes": {
+    "cards": [{"id": "main", "title": "PILLARS", "where": "settings", "printer": "fdm", "params": ["angle", "spacing", "size"]}]
+  }
+}
