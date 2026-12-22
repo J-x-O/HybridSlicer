@@ -49,6 +49,13 @@ attached, and by hand (Actions › Website › Run workflow). It always links th
 release on GitHub, so release notes merged before their release stay off the site until it's out.
 Each run keeps the built site as an artifact.
 
+Hostinger's firewall sometimes doesn't answer a GitHub runner at all: the upload then fails with
+`Connection timed out` on port 65002, while the same port answers from home. So the upload
+(`website/upload-ci.sh`) runs in up to three jobs, each on a fresh runner with another address:
+at once, after 2 minutes and after 10 more. A try that fails names its runner's address in a
+warning; if every try fails, give those addresses to Hostinger's support, or upload from your own
+computer with `website/deploy.sh` (below).
+
 One-time setup:
 
 1. In hPanel open **Erweitert › SSH-Zugang** and turn SSH on. Note the address, port (65002) and
