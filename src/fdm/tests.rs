@@ -823,7 +823,12 @@ fn the_python_pillar_example_holds_up_a_table() {
     p.support_plugin = step.plugin.id().to_string();
     let j = job(centered(table()), p);
     let r = slice_with(&j, std::slice::from_ref(&step), &Progress::default()).unwrap();
+    // What the plate shows before slicing: its report, and the faces it holds up marked.
+    let a = plugin_support_answers(&j, &step, &Progress::default()).unwrap()[0].clone().unwrap();
     crate::plugins::process::stop(&step.plugin.hash);
+    assert!(a.report.len() == 1 && a.report[0].contains("pillars hold up"), "{:?}", a.report);
+    let tm = &j.objects[0].mesh;
+    assert!(!a.marks[0].0.is_empty() && a.marks[0].0.iter().all(|&f| tm.t[f as usize].iter().all(|&v| (11.9..12.1).contains(&tm.v[v as usize].z))), "marks off the table's underside");
     let _ = std::fs::remove_dir_all(&dir);
     let of = |f: Feature| r.segs.iter().filter(move |s| s.feature == f as u32);
     // The top spans x and y 90..130 at 12..15 mm; the leg stands at 105..115.

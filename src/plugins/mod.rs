@@ -11,6 +11,7 @@ pub mod commands;
 pub mod hooks;
 pub mod items;
 pub mod manifest;
+pub mod overlay;
 pub mod package;
 pub mod process;
 pub mod sandbox;
@@ -263,9 +264,9 @@ fn check_shape(module: &Module, m: &Manifest) -> Result<(), String> {
     }
     let c = &m.contributes;
     let direct = matches!(m.kind, Kind::Generator | Kind::MeshTool);
-    let wants_events = c.cards.iter().any(|c| c.dynamic) || (!direct && (!c.menu.is_empty() || !c.toolbar.is_empty())) || m.kind == Kind::Ui;
+    let wants_events = c.cards.iter().any(|c| c.dynamic) || (!direct && (!c.menu.is_empty() || !c.toolbar.is_empty())) || !c.tools.is_empty() || m.kind == Kind::Ui;
     if wants_events && !exports.get("hs_event").is_some_and(|t| func_is(t, &[I32, I32], &[I64])) {
-        return Err("The plugin has cards, menu items or buttons that talk to it, so it must export hs_event(i32, i32) -> i64.".into());
+        return Err("The plugin has cards, menu items, buttons or tools that talk to it, so it must export hs_event(i32, i32) -> i64.".into());
     }
     for imp in module.imports() {
         let what = format!("{}.{}", imp.module(), imp.name());
@@ -562,6 +563,22 @@ pub mod testing {
         )
     }
 
+    /// `hs_event` that answers with `answer`, or hands the event back when it is empty.
+    pub fn event_body(answer: &str) -> String {
+        if answer.is_empty() {
+            return r#"(func (export "hs_event") (param $e i32) (param $len i32) (result i64)
+    (i64.or (i64.shl (i64.extend_i32_u (local.get $len)) (i64.const 32)) (i64.extend_i32_u (local.get $e))))"#
+                .into();
+        }
+        let escaped: String = answer.bytes().map(|b| format!("\\{b:02x}")).collect();
+        format!(
+            r#"(data (i32.const 1024) "{escaped}")
+  (func (export "hs_event") (param $e i32) (param $len i32) (result i64)
+    (i64.or (i64.shl (i64.const {len}) (i64.const 32)) (i64.const 1024)))"#,
+            len = answer.len()
+        )
+    }
+
     pub fn manifest(id: &str, kind: &str, extra: &str) -> String {
         format!(r#"{{"abi": 1, "id": "{id}", "name": "{id}", "version": "1.0.0", "kind": "{kind}"{extra}}}"#)
     }
@@ -712,22 +729,6 @@ mod tests {
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("org.test.gone"));
         assert!(super::steps(&set, &uses, &[Kind::FdmLayers]).unwrap().0.is_empty());
-    }
-
-    /// `hs_event` that answers with `answer`, or hands the event back when it is empty.
-    fn event_body(answer: &str) -> String {
-        if answer.is_empty() {
-            return r#"(func (export "hs_event") (param $e i32) (param $len i32) (result i64)
-    (i64.or (i64.shl (i64.extend_i32_u (local.get $len)) (i64.const 32)) (i64.extend_i32_u (local.get $e))))"#
-                .into();
-        }
-        let escaped: String = answer.bytes().map(|b| format!("\\{b:02x}")).collect();
-        format!(
-            r#"(data (i32.const 1024) "{escaped}")
-  (func (export "hs_event") (param $e i32) (param $len i32) (result i64)
-    (i64.or (i64.shl (i64.const {len}) (i64.const 32)) (i64.const 1024)))"#,
-            len = answer.len()
-        )
     }
 
     #[test]

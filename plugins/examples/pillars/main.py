@@ -46,8 +46,9 @@ def run(mesh, job, p):
     gap = layer * max(1, job.get("z_gap_layers") or 1)
     limit = -math.cos(math.radians(p.number("angle")))
     spacing, half = p.number("spacing"), p.number("size") / 2
-    # The lowest overhang in each grid cell.
+    # The lowest overhang in each grid cell, and every face that needs holding up.
     cells = {}
+    held = []
     for n, (a, b, c) in enumerate(mesh.triangles):
         if n % 500 == 0 and hs.cancelled():
             raise RuntimeError("Cancelled")
@@ -61,10 +62,12 @@ def run(mesh, job, p):
         x, y, z = ((pa[i] + pb[i] + pc[i]) / 3 for i in range(3))
         if z < first * 1.5:
             continue
+        held.append(n)
         cell = (round(x / spacing), round(y / spacing))
         if cell not in cells or z < cells[cell][2]:
             cells[cell] = (x, y, z)
     out = hs.Supports()
+    pillars = 0
     for done, (x, y, z) in enumerate(sorted(cells.values())):
         hs.progress(done, len(cells))
         top = z - gap
@@ -76,8 +79,13 @@ def run(mesh, job, p):
         if cap > bottom:
             out.add(block(x, y, half, bottom, cap), hs.SUPPORT)
         out.add(block(x, y, half, cap, top), hs.INTERFACE)
+        pillars += 1
     if not cells:
         out.warn("Nothing faces down steeply enough to need pillars.")
+    else:
+        out.tell("%d pillars hold up %d faces." % (pillars, len(held)))
+        # The faces it holds up show in blue on the plate.
+        out.mark(held, "info")
     return out
 
 

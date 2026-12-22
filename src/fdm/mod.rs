@@ -177,6 +177,8 @@ pub struct JobObject {
     /// Supports a support plugin built for this model, in plate coordinates, each with how it
     /// prints. Empty unless the support type is a plugin.
     pub added: Vec<(crate::plugins::hooks::support::Role, std::sync::Arc<Mesh>)>,
+    /// What plugins keep on this model, by plugin id; a support plugin gets its own.
+    pub plugin_data: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 /// A planned change partway up the print. Calibration towers use these.
@@ -520,9 +522,9 @@ pub fn slice(job: &FdmJob, progress: &Progress) -> Result<FdmResult, String> {
     slice_with(job, &[], progress)
 }
 
-/// The job with the supports a support plugin built for each model. Its warnings, each
-/// with the model's name, go into `warnings`.
-fn plugin_supports(job: &FdmJob, step: &crate::plugins::Step, progress: &Progress, warnings: &mut Vec<String>) -> Result<FdmJob, String> {
+/// The support plugin's answer for each model of the job, in its order; none for a model
+/// that is left without supports. The window calls this to show the supports before slicing.
+pub fn plugin_support_answers(job: &FdmJob, step: &crate::plugins::Step, progress: &Progress) -> Result<Vec<Option<std::sync::Arc<crate::plugins::hooks::support::Answer>>>, String> {
     use crate::plugins::hooks::support;
     let p = &job.process;
     let (layers, _) = plan::layer_stack(job);
@@ -538,19 +540,32 @@ fn plugin_supports(job: &FdmJob, step: &crate::plugins::Step, progress: &Progres
         z_gap_layers: p.support_z_gap,
         ..Default::default()
     };
-    let mut out = job.clone();
-    let count = out.objects.len().max(1);
+    let count = job.objects.len().max(1);
     let name = step.plugin.manifest.tr(&step.plugin.manifest.name).to_string();
-    for (i, o) in out.objects.iter_mut().enumerate() {
+    let mut out = Vec::new();
+    for (i, o) in job.objects.iter().enumerate() {
         if o.no_support || o.mesh.is_empty() {
+            out.push(None);
             continue;
         }
         progress.set(0.01 + 0.04 * i as f32 / count as f32, &format!("{name}: supports for {}", o.name));
         setting.nozzle = job.printer.nozzle_for(o.tool_for(Feature::Support, job.filaments.len().saturating_sub(1))) as f64;
-        let input = support::input(i, &o.name, &o.mesh, &setting, &serde_json::Value::Null);
-        let answer = support::run(step, &input, &progress.plugin_hooks())?;
-        warnings.extend(answer.warnings.iter().map(|w| format!("{}: {w}", o.name)));
-        o.added = answer.pieces.clone();
+        let data = o.plugin_data.get(step.plugin.id()).cloned().unwrap_or(serde_json::Value::Null);
+        let input = support::input(i, &o.name, &o.mesh, &setting, &data);
+        out.push(Some(support::run(step, &input, &progress.plugin_hooks())?));
+    }
+    Ok(out)
+}
+
+/// The job with the support plugin's pieces added to each model, and its warnings.
+fn plugin_supports(job: &FdmJob, step: &crate::plugins::Step, progress: &Progress, warnings: &mut Vec<String>) -> Result<FdmJob, String> {
+    let answers = plugin_support_answers(job, step, progress)?;
+    let mut out = job.clone();
+    for (o, answer) in out.objects.iter_mut().zip(answers) {
+        if let Some(answer) = answer {
+            warnings.extend(answer.warnings.iter().map(|w| format!("{}: {w}", o.name)));
+            o.added = answer.pieces.clone();
+        }
     }
     Ok(out)
 }

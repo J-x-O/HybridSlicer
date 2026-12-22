@@ -90,7 +90,7 @@ impl App {
         self.last_dab = Some(hit);
     }
 
-    fn floor_for(&self, o: &PlateObject) -> f32 {
+    pub(super) fn floor_for(&self, o: &PlateObject) -> f32 {
         if self.resin() && !o.support_points.is_empty() {
             self.resin_process.lift_from_plate
         } else {
@@ -207,7 +207,8 @@ impl App {
         }
         // Left-drag turns the view unless a handle or model took the drag.
         let boxing = self.marquee.is_some() || (ui.input(|i| i.modifiers.shift) && self.can_marquee());
-        if resp.dragged_by(egui::PointerButton::Primary) && self.drag.is_none() && !self.painting && !boxing {
+        let plugin_drags = self.tool == Tool::Plugin && self.plugin_tool.as_ref().is_some_and(|(_, t)| t.drag);
+        if resp.dragged_by(egui::PointerButton::Primary) && self.drag.is_none() && !self.painting && !boxing && !plugin_drags {
             let d = resp.drag_delta();
             self.camera.yaw -= d.x * 0.006;
             self.camera.pitch = (self.camera.pitch + d.y * 0.006).clamp(-1.5697963, 1.5697963);
@@ -223,7 +224,7 @@ impl App {
 
         // Show where a click would land for tools that act on the surface.
         self.hover_point = None;
-        if matches!(self.tool, Tool::LayFlat | Tool::SupportPoint | Tool::DrainHole | Tool::Measure | Tool::Paint) && resp.hovered() {
+        if matches!(self.tool, Tool::LayFlat | Tool::SupportPoint | Tool::DrainHole | Tool::Measure | Tool::Paint | Tool::Plugin) && resp.hovered() {
             if let Some(p) = hover {
                 if let Some((_, hit, n)) = self.pick_at(rect, p) {
                     self.hover_point = Some((hit, n));
@@ -231,7 +232,35 @@ impl App {
             }
         }
 
-        if self.tool == Tool::Paint && self.paint_mode != PaintMode::Fill {
+        let modifiers = ui.input(|i| i.modifiers);
+        let wants_drags = self.tool == Tool::Plugin && self.plugin_tool.as_ref().is_some_and(|(_, t)| t.drag);
+        if wants_drags {
+            // A plugin tool that takes drags gets them instead of the view turning.
+            let at = |app: &Self, p: Pos2| (app.pick_tri(rect, p), app.ray_at(rect, p));
+            if resp.drag_started_by(egui::PointerButton::Primary) {
+                if let Some(press) = ui.input(|i| i.pointer.press_origin()) {
+                    let (hit, ray) = at(self, press);
+                    self.plugin_drag = Some(ui.input(|i| i.time));
+                    self.plugin_tool_event(&ctx, "drag", Some("start"), hit, ray, modifiers);
+                }
+            } else if self.plugin_drag.is_some() && resp.drag_stopped() {
+                if let Some(p) = pointer {
+                    let (hit, ray) = at(self, p);
+                    self.plugin_tool_event(&ctx, "drag", Some("end"), hit, ray, modifiers);
+                }
+                self.plugin_drag = None;
+            } else if let (Some(last), Some(p)) = (self.plugin_drag, pointer) {
+                let now = ui.input(|i| i.time);
+                // At most 30 moves a second.
+                if resp.dragged_by(egui::PointerButton::Primary) && now - last >= 1.0 / 30.0 {
+                    let (hit, ray) = at(self, p);
+                    self.plugin_drag = Some(now);
+                    self.plugin_tool_event(&ctx, "drag", Some("move"), hit, ray, modifiers);
+                }
+            }
+        } else if self.tool == Tool::Plugin {
+            // Clicks only: a drag turns the view.
+        } else if self.tool == Tool::Paint && self.paint_mode != PaintMode::Fill {
             if resp.drag_started_by(egui::PointerButton::Primary) {
                 if let Some(press) = ui.input(|i| i.pointer.press_origin()) {
                     if let Some((id, hit, _, tri)) = self.pick_tri(rect, press) {
@@ -334,6 +363,10 @@ impl App {
                             self.paint_here(id, hit, tri);
                             self.last_dab = None;
                         }
+                    }
+                    Tool::Plugin => {
+                        let (hit, ray) = (self.pick_tri(rect, p), self.ray_at(rect, p));
+                        self.plugin_tool_event(&ctx, "pick", None, hit, ray, modifiers);
                     }
                     Tool::Measure => {
                         if let Some((_, hit, _)) = picked {
@@ -803,6 +836,9 @@ impl App {
     fn draw_markers(&mut self, ui: &mut egui::Ui, rect: Rect) {
         let painter = ui.painter_at(rect);
         let accent = self.accent();
+        if self.stage != Stage::Preview {
+            self.plugin_markers(&painter, |p| self.to_screen(rect, p));
+        }
         if self.resin() {
             let show_points = self.tool == Tool::SupportPoint;
             for o in &self.plate().objects {
@@ -890,7 +926,8 @@ impl App {
         }
         tools.push((Tool::Measure, Icon::Measure, "Measure"));
         let extra = self.plugin_toolbar();
-        let room = if extra.is_empty() { 0.0 } else { extra.len() as f32 * 34.0 + 5.0 };
+        let plate_tools = self.plugin_plate_tools();
+        let room = if extra.is_empty() { 0.0 } else { extra.len() as f32 * 34.0 + 5.0 } + plate_tools.len() as f32 * 34.0;
         let height = (tools.len() as f32 + 3.0) * 34.0 + 14.0 + room;
         let bar = Rect::from_min_size(rect.left_top() + Vec2::new(10.0, 10.0), Vec2::new(40.0, height));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(bar).layout(egui::Layout::top_down(egui::Align::Center)));
@@ -904,6 +941,9 @@ impl App {
                     self.centre_cut();
                 }
             }
+        }
+        for (p, t) in &plate_tools {
+            self.plugin_plate_tool_button(&mut child, p, t);
         }
         child.add_space(2.0);
         let (sep, _) = child.allocate_exact_size(Vec2::new(26.0, 1.0), Sense::hover());
@@ -1292,6 +1332,7 @@ impl App {
             }
         }
         if !preview {
+            self.plugin_draw(&mut objects, &mut lines);
             if let Some(z) = self.section_z.filter(|_| self.resin()) {
                 clip = Some(z);
             }
@@ -1359,6 +1400,7 @@ impl App {
     }
 
     fn upload_meshes(&mut self, list: &DrawList) {
+        let plugin_meshes: Vec<(u64, std::sync::Arc<crate::mesh::Mesh>)> = list.objects.iter().filter_map(|d| self.plugin_mesh(d.mesh_id).map(|m| (d.mesh_id, m))).collect();
         let Some(vp) = &mut self.viewport else { return };
         for d in &list.objects {
             if vp.has_mesh(d.mesh_id) {
@@ -1405,6 +1447,8 @@ impl App {
                 });
             if let Some(m) = mesh {
                 vp.upload_mesh(d.mesh_id, &m);
+            } else if let Some((_, m)) = plugin_meshes.iter().find(|(id, _)| *id == d.mesh_id) {
+                vp.upload_mesh(d.mesh_id, m);
             } else if let Some(c) = self.supports.values().find(|c| c.mesh_id == d.mesh_id || c.raft_id == d.mesh_id) {
                 // Supports and their raft are drawn as two pieces of one mesh.
                 let (body, raft) = crate::resin::supports::split_raft(&c.mesh, c.raft_start);

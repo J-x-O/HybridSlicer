@@ -66,6 +66,8 @@ pub enum Tool {
     Measure,
     /// Paint filaments onto the model.
     Paint,
+    /// A plugin's tool (`App::plugin_tool`): clicks and drags go to the plugin.
+    Plugin,
 }
 
 /// Options of the model tools: simplify, and text or a drawing on a model.
@@ -405,6 +407,14 @@ pub struct App {
     /// What each plugin card that fills itself shows now.
     pub plugin_cards: plugins::CardStates,
     pub plugin_icons: plugins::IconCache,
+    /// The plugin tool that is on, while `tool` is `Tool::Plugin`.
+    pub plugin_tool: Option<(Arc<crate::plugins::Plugin>, crate::plugins::manifest::PlateTool)>,
+    /// What plugins draw on the plate, by plugin id.
+    pub plugin_shapes: std::collections::BTreeMap<String, plugins::PluginShapes>,
+    /// While a plugin tool drags: when the last `move` went out.
+    pub plugin_drag: Option<f64>,
+    /// The support plugin's supports shown on the plate before slicing.
+    pub support_preview: plugins::SupportPreview,
     /// A model plugin asking for its values, and the values each one ran with last.
     pub model_run: Option<plugins::ModelRun>,
     pub plugin_values: std::collections::HashMap<String, serde_json::Map<String, serde_json::Value>>,
@@ -636,6 +646,10 @@ impl App {
             pending_installs: Vec::new(),
             plugin_cards: Default::default(),
             plugin_icons: Default::default(),
+            plugin_tool: None,
+            plugin_shapes: Default::default(),
+            plugin_drag: None,
+            support_preview: Default::default(),
             model_run: None,
             plugin_values: Default::default(),
             show_about: false,
@@ -1099,6 +1113,19 @@ impl eframe::App for App {
         }
         // An Escape that no field or menu took reaches the window as a cancel (craft-ui): it
         // stops waiting for a new key in the shortcut list.
+        // Escape leaves a plugin's tool, and the plugin hears that its tool is off.
+        if self.tool == Tool::Plugin && self.capturing.is_none() {
+            let mut cancelled = false;
+            craft_ui::runtime::keys::with_window_intents(&ctx, false, |intents| {
+                cancelled = intents.take(craft_ui::runtime::keys::Intent::Cancel);
+                cancelled
+            });
+            if cancelled {
+                self.tool = Tool::Move;
+            }
+        }
+        self.follow_plugin_tool(&ctx);
+        self.follow_support_preview(&ctx);
         if self.capturing.is_some() {
             let mut cancelled = false;
             craft_ui::runtime::keys::with_window_intents(&ctx, false, |intents| {

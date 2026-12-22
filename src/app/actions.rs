@@ -11,7 +11,7 @@ use crate::resin::export::ResinFormat;
 use glam::{Mat4, Vec2};
 
 /// Fast non-cryptographic fingerprint, to spot when a slice has gone stale.
-fn hash_text(text: &str, mut h: u64) -> u64 {
+pub(super) fn hash_text(text: &str, mut h: u64) -> u64 {
     for b in text.as_bytes() {
         h ^= *b as u64;
         h = h.wrapping_mul(0x100000001b3);
@@ -965,29 +965,7 @@ impl App {
             let mut job = job;
             job.objects = objects
                 .iter()
-                .map(|o| JobObject {
-                    name: o.name.clone(),
-                    mesh: o.world_mesh(),
-                    extruder: o.extruder,
-                    infill_extruder: o.infill_extruder,
-                    inner_wall_extruder: o.inner_wall_extruder,
-                    solid_infill_extruder: o.solid_infill_extruder,
-                    top_surface_extruder: o.top_surface_extruder,
-                    bottom_surface_extruder: o.bottom_surface_extruder,
-                    support_extruder: o.support_extruder,
-                    support_interface_extruder: o.support_interface_extruder,
-                    flow: o.flow,
-                    infill: o.infill,
-                    walls: o.walls,
-                    pressure_advance: o.pressure_advance,
-                    brim: o.brim,
-                    ranges: o.ranges.clone(),
-                    parts: o.part_meshes(),
-                    paint: o.paint.clone().filter(|p| p.len() == o.mesh.t.len()),
-                    paint_depth: o.paint_depth,
-                    marks: o.marks.clone().filter(|p| p.len() == o.mesh.t.len()),
-                    ..Default::default()
-                })
+                .map(job_object)
                 .collect();
             let meshes: Vec<Arc<Mesh>> = job.objects.iter().map(|o| Arc::new(o.mesh.clone())).collect();
             job.thumbnails = fdm::thumbnails::parse_specs(&job.printer.thumbnails)
@@ -1703,5 +1681,34 @@ fn shape_outcome(region: crate::geom::Region, tools: &super::ShapeTools, target:
             }
             Ok(JobOutcome::Reshaped { replace: Vec::new(), like: None, name, mesh: m, note: crate::i18n::tr("Added to the plate.").to_string() })
         }
+    }
+}
+
+/// A model on the plate as the filament slicer takes it: placed where it prints, with its own
+/// settings. The slice and the support preview build theirs the same way.
+pub(super) fn job_object(o: &PlateObject) -> JobObject {
+    JobObject {
+        name: o.name.clone(),
+        mesh: o.world_mesh(),
+        extruder: o.extruder,
+        infill_extruder: o.infill_extruder,
+        inner_wall_extruder: o.inner_wall_extruder,
+        solid_infill_extruder: o.solid_infill_extruder,
+        top_surface_extruder: o.top_surface_extruder,
+        bottom_surface_extruder: o.bottom_surface_extruder,
+        support_extruder: o.support_extruder,
+        support_interface_extruder: o.support_interface_extruder,
+        flow: o.flow,
+        infill: o.infill,
+        walls: o.walls,
+        pressure_advance: o.pressure_advance,
+        brim: o.brim,
+        ranges: o.ranges.clone(),
+        parts: o.part_meshes(),
+        paint: o.paint.clone().filter(|p| p.len() == o.mesh.t.len()),
+        paint_depth: o.paint_depth,
+        marks: o.marks.clone().filter(|p| p.len() == o.mesh.t.len()),
+        plugin_data: o.plugin_data.clone(),
+        ..Default::default()
     }
 }

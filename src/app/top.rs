@@ -371,6 +371,7 @@ impl App {
             Tool::Measure => "Click two points to measure the distance between them.",
             Tool::Paint if self.resin() => "Drag over the model to paint where automatic supports may not touch it. Fill paints a whole face; Erase takes paint off.",
             Tool::Paint => "Drag over the model to paint it with the chosen filament. Fill paints a whole face; Erase takes paint off.",
+            Tool::Plugin => "A plugin's tool: click the model to use it. Escape leaves it.",
         })
     }
 

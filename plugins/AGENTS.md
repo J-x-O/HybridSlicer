@@ -31,6 +31,12 @@ can't be done in the sandbox: see "Python or a native program" at the end.
    For a card, menu item or button, write `event` instead: it gets the event JSON and answers
    with `items`, `state` and `commands` ("Events" and "Commands" in `docs/plugins.md`). Every
    command it answers with must be in `commandAllowlist`, or none of them run.
+   A tool for the plate (`contributes.tools`, permission `ui.tool`) gets `tool`, `pick` and
+   `drag` events with what is under the pointer, and draws with `overlay` and `highlight` in
+   its answers. Keep what the person made on a model with `object.data.set`; it is saved with
+   the project and handed to a support plugin as `data` ("Plate tools and drawing on the
+   plate" in `docs/plugins.md`). A support plugin can also answer with `report` lines and
+   `marks`, shown on the plate before slicing (`tell` and `mark` in both SDKs).
 4. Build, check and try it:
 
        cargo build --release --target wasm32-unknown-unknown

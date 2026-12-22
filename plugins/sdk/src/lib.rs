@@ -184,16 +184,32 @@ impl SupportJob {
 }
 
 /// What a support plugin answers for one model: pieces in plate coordinates, each with its
-/// role, and warnings for the person.
+/// role, warnings for the person, lines saying what was built (`report`, on the Support tab)
+/// and faces of the model to paint on the plate (`marks`, each with a tone: "bad", "warn" or
+/// "info").
 #[derive(Default)]
 pub struct Supports {
     pub pieces: Vec<(Mesh, Role)>,
     pub warnings: Vec<String>,
+    pub report: Vec<String>,
+    pub marks: Vec<(Vec<u32>, String)>,
 }
 
 impl Supports {
     pub fn add(&mut self, mesh: Mesh, role: Role) -> &mut Self {
         self.pieces.push((mesh, role));
+        self
+    }
+
+    /// A line for the report on the Support tab.
+    pub fn tell(&mut self, line: &str) -> &mut Self {
+        self.report.push(line.to_string());
+        self
+    }
+
+    /// Paints faces of the model it was handed: "bad" red, "warn" amber, "info" blue.
+    pub fn mark(&mut self, faces: Vec<u32>, tone: &str) -> &mut Self {
+        self.marks.push((faces, tone.to_string()));
         self
     }
 
@@ -207,7 +223,8 @@ impl Supports {
             whole.triangles.extend(m.triangles.iter().map(|t| [t[0] + base, t[1] + base, t[2] + base]));
             roles.extend(std::iter::repeat_n(*role as u8, m.triangles.len()));
         }
-        let head = json!({"warnings": self.warnings}).to_string();
+        let marks: Vec<Value> = self.marks.iter().map(|(faces, tone)| json!({"faces": faces, "tone": tone})).collect();
+        let head = json!({"warnings": self.warnings, "report": self.report, "marks": marks}).to_string();
         let mut out = b"HSO1".to_vec();
         out.extend_from_slice(&(head.len() as u32).to_le_bytes());
         out.extend_from_slice(head.as_bytes());
@@ -784,10 +801,13 @@ mod tests {
     fn supports_answer_in_the_host_form() {
         let tri = Mesh { vertices: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], triangles: vec![[0, 1, 2]] };
         let mut s = Supports::default();
-        s.add(tri.clone(), Role::Support).add(tri.clone(), Role::Part);
+        s.add(tri.clone(), Role::Support).add(tri.clone(), Role::Part).tell("2 pieces").mark(vec![4, 7], "bad");
         let b = s.to_bytes();
         assert_eq!(&b[0..4], b"HSO1");
         let head = u32::from_le_bytes(b[4..8].try_into().unwrap()) as usize;
+        let header: Value = serde_json::from_slice(&b[8..8 + head]).unwrap();
+        assert_eq!(header["report"], json!(["2 pieces"]));
+        assert_eq!(header["marks"], json!([{"faces": [4, 7], "tone": "bad"}]));
         let mut at = 8 + head;
         assert_eq!(u32::from_le_bytes(b[at..at + 4].try_into().unwrap()), 2);
         at += 4;
