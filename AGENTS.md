@@ -190,6 +190,9 @@ When `Cargo.lock` changes, run `packaging/flatpak/update-cargo-sources.sh` and c
 - Commit subject: `Area: what changed` in plain words (`Raft: round vent holes on a staggered
   grid`, `CI: upload each checksum file once`), or a plain sentence. The body explains why.
   Write `Closes #N` when it fixes an issue.
+- When you merge a pull request someone else wrote, name its author when you report the
+  merge: their GitHub `@login`, or the name they chose in `contributors/people.toml`. Credit
+  them in the next release notes too (see *Making a release*).
 - Installers, signing and the apt repository are described in `docs/distribution.md`. Don't
   touch the signing setup or the secrets it names unless asked.
 
@@ -215,6 +218,13 @@ release is named `HybridSlicer X.Y.Z`.
      The release notes are also the text of the GitHub release, so the links show up there.
      List the fixed issues, with their names and links, in the release pull request's
      description too.
+   - Credit everyone whose pull request is in the release, except the maintainer. End their
+     entry with the pull request's name, link and author, for example
+     `([#287 Right-click menu: ...](https://github.com/Jorgen-VikingGod/HybridSlicer/pull/287), by [@J-x-O](https://github.com/J-x-O))`,
+     and thank them in a `## Thanks` section before the closing line, as in 0.31.0 and
+     0.32.0. Use the name they chose in `contributors/people.toml` (`Real Name (@login)`)
+     when there is one, else their `@login`. Find them with
+     `gh pr list --state merged --search "merged:>=YYYY-MM-DD"` since the last release.
 3. **Bump the version** in one commit named `Release X.Y.Z`:
    - `contributors/contributors.json`: run `python3 contributors/update.py` (needs `gh`) so
      the About window credits everyone up to this release;
