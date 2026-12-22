@@ -101,7 +101,7 @@ sandbox is really too small for the job, and never do more than the job needs.
 A plugin that names its runtime comes as a **package**: a zip file ending in `.hsplugin`
 (or, for trying it, the unpacked folder) with `manifest.json` at the top and the files it
 needs. Zipping the folder itself is fine too; one folder around everything is left out.
-Installing unpacks it to `plugins/<id>/` in the settings folder. Hidden files and
+Installing unpacks it to `plugins/packages/<id>/` in the settings folder; an id may not start with a dot. Hidden files and
 `__pycache__` folders are left out; links are refused. At most 20,000 files and 2 GiB.
 
 The manifest gains `runtime`, and may ask for more `time`:

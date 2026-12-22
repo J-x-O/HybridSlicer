@@ -72,7 +72,7 @@ small: a large engine to reuse, a library only Python has, or work too heavy for
 budget. Such a plugin runs with the person's rights, and installing it always warns them.
 
 - **Python:** copy `template-python`, put `sdk-python/hybridslicer_plugin.py` beside `main.py`
-  (its `build.sh` does), and write the work with one of its decorators. Print nothing to standard
+  (its `build.sh` packs that copy, or the repository's when there is none), and write the work with one of its decorators. Print nothing to standard
   output: it carries the protocol; use `hs.log`. Pack with `./build.sh`, then check and try the
   `.hsplugin` exactly as step 4 does with a `.wasm`.
 - **Rust:** keep the same source; add `src/main.rs` calling `plugin::hs_main()` and build with

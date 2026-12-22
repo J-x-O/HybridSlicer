@@ -113,6 +113,7 @@ _replies_ready = threading.Condition()
 _cancelled = set()             # ids of calls the host cancelled
 _current = [None]              # id of the call being worked on
 _next_req = [1]
+_closed = [False]               # set once the host closed its side
 _handlers = {"run": None, "event": None}
 
 
@@ -164,6 +165,10 @@ def _reader():
                 _replies_ready.notify_all()
         else:
             _frames.put((header, payload))
+    # The host is gone: nothing more will answer a setting that is waited on.
+    with _replies_ready:
+        _closed[0] = True
+        _replies_ready.notify_all()
     _frames.put(({"type": "shutdown"}, b""))
 
 
@@ -192,6 +197,8 @@ def _settings(kind, key, value=b""):
     _write(header, value)
     with _replies_ready:
         while req not in _replies:
+            if _closed[0]:
+                raise RuntimeError("HybridSlicer closed the connection")
             _replies_ready.wait()
         reply, payload = _replies.pop(req)
     if not reply.get("ok"):

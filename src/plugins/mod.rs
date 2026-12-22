@@ -99,6 +99,8 @@ impl Plugin {
     /// loaded as a `.wasm` file is (its own manifest section, if any, gives way to
     /// `manifest.json`); a native program or Python script is only checked, not started.
     pub fn from_folder(dir: &Path) -> Result<Plugin, String> {
+        // The program is started in its data folder, so the package's own must be whole.
+        let dir = &std::path::absolute(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let files = package::list(dir)?;
         let text = package::read_manifest(dir)?;
         let manifest = Manifest::parse(&text)?;
@@ -316,20 +318,24 @@ impl PluginSet {
         set
     }
 
-    /// Loads every `*.wasm` file and every unpacked package (a folder with `manifest.json`) in
-    /// a folder, sorted by name. Folders whose name starts with a dot are half-installed copies.
+    /// Loads every `*.wasm` file, `.hsplugin` file and unpacked package (a folder with
+    /// `manifest.json`) in a folder, and the installed packages in its `packages` folder, sorted
+    /// by name. Names that start with a dot are half-installed copies.
     pub fn add_folder(&mut self, dir: &Path) {
-        let Ok(rd) = std::fs::read_dir(dir) else { return };
-        let mut files: Vec<PathBuf> = rd
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| {
-                let hidden = p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'));
-                !hidden && (p.extension().is_some_and(|x| x.eq_ignore_ascii_case("wasm")) || (p.is_dir() && package::is_package_folder(p)))
-            })
-            .collect();
-        files.sort();
-        for f in files {
+        let list = |dir: &Path| -> Vec<PathBuf> {
+            let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+            let mut files: Vec<PathBuf> = rd
+                .filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|p| {
+                    let hidden = p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'));
+                    !hidden && (p.extension().is_some_and(|x| x.eq_ignore_ascii_case("wasm")) || package::is_package_file(p) || (p.is_dir() && package::is_package_folder(p)))
+                })
+                .collect();
+            files.sort();
+            files
+        };
+        for f in list(dir).into_iter().chain(list(&dir.join(PACKAGES))) {
             self.add_file(&f);
         }
     }
@@ -359,7 +365,7 @@ impl PluginSet {
 
     /// Installs a plugin into the plugins folder, replacing an installed plugin with the same
     /// id: a `.wasm` file is copied as `<id>.wasm`, a package (`.hsplugin` or a folder) is
-    /// unpacked to the folder `<id>`.
+    /// unpacked to `packages/<id>`, apart from the plugins' kept values in `data`.
     pub fn install(&mut self, src: &Path) -> Result<Arc<Plugin>, String> {
         self.install_into(&folder(), src)
     }
@@ -368,7 +374,10 @@ impl PluginSet {
         let package = src.is_dir() || package::is_package_file(src);
         let (plugin, wasm_bytes) = if package {
             let id = Plugin::from_file(src)?.id().to_owned();
-            let target = dir.join(&id);
+            if id.starts_with('.') {
+                return Err("A package's id can't start with a dot.".into());
+            }
+            let target = dir.join(PACKAGES).join(&id);
             if let Some(old) = self.get(&id) {
                 old.stop();
             }
@@ -380,14 +389,15 @@ impl PluginSet {
             (Arc::new(Plugin::from_bytes(&bytes, target)?), Some(bytes))
         };
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        // The new file first, so a failed write leaves the old plugin as it was.
+        if let Some(bytes) = wasm_bytes {
+            crate::save::write(&plugin.file, &bytes)?;
+        }
         if let Some(old) = self.get(plugin.id()).cloned() {
             old.stop();
             if old.file != plugin.file && old.file.starts_with(dir) {
                 let _ = if old.file.is_dir() { std::fs::remove_dir_all(&old.file) } else { std::fs::remove_file(&old.file) };
             }
-        }
-        if let Some(bytes) = wasm_bytes {
-            crate::save::write(&plugin.file, &bytes)?;
         }
         self.plugins.retain(|p| p.id() != plugin.id());
         self.failed.retain(|(f, _)| *f != plugin.file);
@@ -412,6 +422,9 @@ impl PluginSet {
         Ok(())
     }
 }
+
+/// The folder inside the plugins folder that installed packages are unpacked into.
+const PACKAGES: &str = "packages";
 
 /// What `--plugin-check` prints: whether the file is a plugin this HybridSlicer can load, and
 /// what it is, as JSON for people and agents alike.
@@ -653,6 +666,21 @@ mod tests {
         set.remove_from(&folder, "org.test.inst").unwrap();
         assert!(!p.file.exists());
         assert!(set.plugins.is_empty());
+
+        // A package goes into a folder of its own, so even the id "data" leaves the values
+        // other plugins kept alone, and it loads again after a restart.
+        let kept = folder.join("data").join("org.other").join("k");
+        std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        std::fs::write(&kept, b"v").unwrap();
+        let pkg = dir.join("pkg");
+        std::fs::create_dir_all(&pkg).unwrap();
+        std::fs::write(pkg.join("manifest.json"), manifest("data", "gcode", r#", "runtime": {"type": "wasm", "entry": "plugin.wasm"}"#)).unwrap();
+        std::fs::write(pkg.join("plugin.wasm"), module(&manifest("data", "gcode", ""), ECHO)).unwrap();
+        let p = set.install_into(&folder, &pkg).unwrap();
+        assert_eq!(p.file, folder.join("packages").join("data"));
+        assert!(kept.exists());
+        let again = PluginSet::load_folder(&folder);
+        assert_eq!((again.plugins.len(), again.failed.len()), (1, 0), "{:?}", again.failed);
         let _ = std::fs::remove_dir_all(dir);
     }
 

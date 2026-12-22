@@ -17,9 +17,9 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
@@ -66,8 +66,42 @@ static PYTHON: RwLock<Option<Vec<String>>> = RwLock::new(None);
 
 /// Sets the Python plugins run with (Preferences › Python for plugins). Empty: the default.
 pub fn set_python(command: &str) {
-    let words: Vec<String> = command.split_whitespace().map(str::to_owned).collect();
+    let words = command_words(command);
     *PYTHON.write().unwrap_or_else(|e| e.into_inner()) = (!words.is_empty()).then_some(words);
+}
+
+/// A command as words. A path to a program that exists is one word even with spaces in it
+/// (`C:\Program Files\Python\python.exe`); otherwise words split at spaces, and quotes keep a
+/// word together (`"C:\My Python\python.exe" -X utf8`).
+fn command_words(command: &str) -> Vec<String> {
+    let command = command.trim();
+    if command.is_empty() {
+        return Vec::new();
+    }
+    if Path::new(command).is_file() {
+        return vec![command.to_owned()];
+    }
+    let mut words = Vec::new();
+    let (mut word, mut quoted, mut any) = (String::new(), false, false);
+    for c in command.chars() {
+        match c {
+            '"' => (quoted, any) = (!quoted, true),
+            c if c.is_whitespace() && !quoted => {
+                if any {
+                    words.push(std::mem::take(&mut word));
+                    any = false;
+                }
+            }
+            c => {
+                word.push(c);
+                any = true;
+            }
+        }
+    }
+    if any {
+        words.push(word);
+    }
+    words
 }
 
 /// The Python plugins run with: the one set in Preferences, else `HYBRIDSLICER_PYTHON`, else
@@ -77,7 +111,7 @@ pub fn python_command() -> Vec<String> {
         return p;
     }
     if let Some(p) = std::env::var("HYBRIDSLICER_PYTHON").ok().filter(|s| !s.trim().is_empty()) {
-        return p.split_whitespace().map(str::to_owned).collect();
+        return command_words(&p);
     }
     if cfg!(windows) { vec!["py".into(), "-3".into()] } else { vec!["python3".into()] }
 }
@@ -128,11 +162,31 @@ struct Frame {
 /// A started program.
 struct Running {
     child: Arc<Mutex<Child>>,
-    stdin: Arc<Mutex<ChildStdin>>,
+    /// Frames to write to its input. A thread of its own writes them, so a program that stops
+    /// reading never holds up the waiting, the time limit or Cancel.
+    input: Sender<(Value, Vec<u8>)>,
+    /// Why writing to it failed, once it has.
+    write_failed: Arc<Mutex<Option<String>>>,
+    /// Frames it wrote, at most `QUEUED_FRAMES` waiting; the reader waits for room.
     frames: Receiver<Result<Frame, String>>,
     /// Lines of its error output the log may still take in this call.
     log_left: Arc<AtomicU32>,
 }
+
+impl Running {
+    fn send(&self, header: Value, payload: Vec<u8>) {
+        let _ = self.input.send((header, payload));
+    }
+
+    fn write_error(&self) -> Option<String> {
+        self.write_failed.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+/// How many frames from a program may wait to be read before it has to wait itself.
+const QUEUED_FRAMES: usize = 256;
+/// The longest line of its error output the log keeps; the rest of the line is skipped.
+const MAX_LOG_LINE: usize = 1024;
 
 /// One plugin's program, as calls see it: one call at a time.
 #[derive(Default)]
@@ -239,11 +293,26 @@ fn start(spec: &Spec) -> Result<Running, String> {
         .stderr(Stdio::piped());
     no_window(&mut cmd);
     let mut child = cmd.spawn().map_err(|e| format!("it can't be started ({}): {e}", entry.display()))?;
-    let stdin = child.stdin.take().ok_or("it has no input")?;
+    let mut stdin = child.stdin.take().ok_or("it has no input")?;
     let mut stdout = child.stdout.take().ok_or("it has no output")?;
     let stderr = child.stderr.take().ok_or("it has no error output")?;
-    let (tx, rx) = std::sync::mpsc::channel();
+    let (tx, rx) = std::sync::mpsc::sync_channel(QUEUED_FRAMES);
     let name = spec.name.clone();
+    let (input, to_write) = std::sync::mpsc::channel::<(Value, Vec<u8>)>();
+    let write_failed = Arc::new(Mutex::new(None));
+    let failed = Arc::clone(&write_failed);
+    std::thread::Builder::new()
+        .name(format!("plugin {name} input"))
+        .spawn(move || {
+            // Ends when the program is dropped (no more frames) or stops taking input.
+            for (header, payload) in to_write {
+                if let Err(e) = write_frame(&mut stdin, &header, &payload) {
+                    *failed.lock().unwrap_or_else(|e| e.into_inner()) = Some(e.to_string());
+                    return;
+                }
+            }
+        })
+        .map_err(|e| e.to_string())?;
     std::thread::Builder::new()
         .name(format!("plugin {name} output"))
         .spawn(move || loop {
@@ -266,16 +335,47 @@ fn start(spec: &Spec) -> Result<Running, String> {
     std::thread::Builder::new()
         .name(format!("plugin {name} log"))
         .spawn(move || {
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            log_lines(BufReader::new(stderr), MAX_LOG_LINE, |line| {
                 if left.load(Ordering::Relaxed) > 0 {
                     left.fetch_sub(1, Ordering::Relaxed);
-                    let shown: String = line.chars().take(1024).collect();
-                    eprintln!("plugin {name}: {shown}");
+                    eprintln!("plugin {name}: {}", String::from_utf8_lossy(line));
                 }
-            }
+            })
         })
         .map_err(|e| e.to_string())?;
-    Ok(Running { child: Arc::new(Mutex::new(child)), stdin: Arc::new(Mutex::new(stdin)), frames: rx, log_left })
+    Ok(Running { child: Arc::new(Mutex::new(child)), input, write_failed, frames: rx, log_left })
+}
+
+/// Hands each line of `r` to `line`, cut to `max` bytes; the rest of a longer line is read
+/// and dropped, so a program writing without line breaks can't fill the memory.
+fn log_lines(mut r: impl BufRead, max: usize, mut line: impl FnMut(&[u8])) {
+    let mut kept = Vec::with_capacity(256);
+    loop {
+        let (used, end) = match r.fill_buf() {
+            Ok([]) | Err(_) => break,
+            Ok(buf) => match buf.iter().position(|&b| b == b'\n') {
+                Some(at) => {
+                    kept.extend_from_slice(&buf[..at.min(max.saturating_sub(kept.len()))]);
+                    (at + 1, true)
+                }
+                None => {
+                    kept.extend_from_slice(&buf[..buf.len().min(max.saturating_sub(kept.len()))]);
+                    (buf.len(), false)
+                }
+            },
+        };
+        r.consume(used);
+        if end {
+            if kept.last() == Some(&b'\r') {
+                kept.pop();
+            }
+            line(&kept);
+            kept.clear();
+        }
+    }
+    if !kept.is_empty() {
+        line(&kept);
+    }
 }
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -304,9 +404,8 @@ pub fn call(spec: &Spec, req: Request<'_>, time: Duration, output: usize, hooks:
         *s.child.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(&r.child));
         let hello = json!({"type": "hello", "protocol": PROTOCOL, "abi": super::manifest::ABI, "app": env!("CARGO_PKG_VERSION"),
             "language": crate::i18n::I18N.code(crate::i18n::lang()), "plugin": {"id": spec.id, "version": spec.version}});
-        let ready = write_frame(&mut *r.stdin.lock().unwrap_or_else(|e| e.into_inner()), &hello, &[])
-            .map_err(|e| format!("it doesn't take input: {e}"))
-            .and_then(|_| wait(spec, &r, None, START_TIME, 0, hooks));
+        r.send(hello, Vec::new());
+        let ready = wait(spec, &r, None, START_TIME, 0, hooks);
         if let Err(e) = ready {
             kill(&r);
             return Err(wrap(e));
@@ -315,17 +414,15 @@ pub fn call(spec: &Spec, req: Request<'_>, time: Duration, output: usize, hooks:
     }
     let r = guard.as_ref().ok_or("not running")?;
     r.log_left.store(MAX_LOG_LINES, Ordering::Relaxed);
+    // Frames it sent since the last call ended (late progress, a cancelled call's answer).
+    while r.frames.try_recv().is_ok() {}
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let (header, payload): (Value, Vec<u8>) = match req {
         Request::Run { params, input } => (json!({"type": "run", "id": id, "params": params, "len": input.len()}), input.to_vec()),
         Request::Event(e) => (json!({"type": "event", "id": id, "event": e}), Vec::new()),
     };
-    // Written on a thread of its own: a program that stops reading can't hold the window, and
-    // ending it (time limit, Cancel) lets the write fail.
-    let stdin = Arc::clone(&r.stdin);
-    let writer = std::thread::spawn(move || write_frame(&mut *stdin.lock().unwrap_or_else(|e| e.into_inner()), &header, &payload).map_err(|e| e.to_string()));
+    r.send(header, payload);
     let answer = wait(spec, r, Some(id), time, output, hooks);
-    let wrote = writer.join().unwrap_or_else(|_| Err("its input couldn't be written".into()));
     match answer {
         Ok(out) => Ok(out),
         Err(e) => {
@@ -334,13 +431,14 @@ pub fn call(spec: &Spec, req: Request<'_>, time: Duration, output: usize, hooks:
             let crashed = r.child.lock().unwrap_or_else(|e| e.into_inner()).try_wait().ok().flatten();
             let own = e == "Cancelled" || e.starts_with("it reported: ");
             let stale = !own || crashed.is_some();
+            let wrote = r.write_error();
             if stale {
                 kill(r);
                 *guard = None;
             }
             match (wrote, crashed) {
                 (_, Some(status)) if e.starts_with("it stopped") => Err(wrap(format!("it stopped ({status})"))),
-                (Err(w), _) if e.starts_with("it stopped") => Err(wrap(format!("it stopped reading its input ({w})"))),
+                (Some(w), _) if e.starts_with("it stopped") => Err(wrap(format!("it stopped reading its input ({w})"))),
                 _ => Err(wrap(e)),
             }
         }
@@ -360,29 +458,31 @@ fn wait(spec: &Spec, r: &Running, id: Option<u64>, time: Duration, output: usize
     let mut cancelled_at: Option<Instant> = None;
     let mut log_lines = 0;
     loop {
+        // The limits count on every turn, however busy the program keeps the queue.
+        if let Some(at) = cancelled_at {
+            if at.elapsed() > CANCEL_GRACE {
+                kill(r); // it didn't stop: end it, the next call starts it afresh
+                return Err("Cancelled".into());
+            }
+        } else if started.elapsed() > time {
+            return Err(format!("it took longer than {} seconds", time.as_secs()));
+        } else if hooks.cancelled.as_ref().is_some_and(|c| c()) {
+            match id {
+                Some(id) => {
+                    r.send(json!({"type": "cancel", "id": id}), Vec::new());
+                    cancelled_at = Some(Instant::now());
+                }
+                None => return Err("Cancelled".into()),
+            }
+        }
+        if r.write_error().is_some() {
+            return Err("it stopped".into());
+        }
         let frame = match r.frames.recv_timeout(Duration::from_millis(50)) {
             Ok(Ok(f)) => f,
             Ok(Err(e)) => return Err(e),
             Err(RecvTimeoutError::Disconnected) => return Err("it stopped".into()),
-            Err(RecvTimeoutError::Timeout) => {
-                if let Some(at) = cancelled_at {
-                    if at.elapsed() > CANCEL_GRACE {
-                        kill(r); // it didn't stop: end it, the next call starts it afresh
-                        return Err("Cancelled".into());
-                    }
-                } else if started.elapsed() > time {
-                    return Err(format!("it took longer than {} seconds", time.as_secs()));
-                } else if hooks.cancelled.as_ref().is_some_and(|c| c()) {
-                    match id {
-                        Some(id) => {
-                            let _ = write_frame(&mut *r.stdin.lock().unwrap_or_else(|e| e.into_inner()), &json!({"type": "cancel", "id": id}), &[]);
-                            cancelled_at = Some(Instant::now());
-                        }
-                        None => return Err("Cancelled".into()),
-                    }
-                }
-                continue;
-            }
+            Err(RecvTimeoutError::Timeout) => continue,
         };
         let h = &frame.header;
         let for_us = |h: &Value| id.is_some_and(|id| h["id"].as_u64() == Some(id));
@@ -430,7 +530,7 @@ fn wait(spec: &Spec, r: &Running, id: Option<u64>, time: Duration, output: usize
                     Ok(None) => (json!({"type": "settings.reply", "req": h["req"], "ok": true, "found": false}), Vec::new()),
                     Err(e) => (json!({"type": "settings.reply", "req": h["req"], "ok": false, "message": e}), Vec::new()),
                 };
-                write_frame(&mut *r.stdin.lock().unwrap_or_else(|e| e.into_inner()), &head, &body).map_err(|e| format!("it stopped reading its input ({e})"))?;
+                r.send(head, body);
             }
             other => return Err(format!("it sent a frame the host doesn't know ({other:?})")),
         }
@@ -501,6 +601,31 @@ mod tests {
     }
 
     /// The test plugin: one Python script whose `act` value picks what it does.
+    /// A program given as words keeps a quoted path with spaces together.
+    #[test]
+    fn commands_split_into_words_but_not_inside_quotes() {
+        assert_eq!(command_words("py -3"), vec!["py", "-3"]);
+        assert_eq!(command_words(r#"  "C:\Program Files\Python\python.exe" -X utf8 "#), vec![r"C:\Program Files\Python\python.exe", "-X", "utf8"]);
+        assert!(command_words("   ").is_empty());
+        let dir = std::env::temp_dir().join(format!("hs py {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("python");
+        std::fs::write(&exe, b"").unwrap();
+        assert_eq!(command_words(&exe.display().to_string()), vec![exe.display().to_string()]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Error output is taken line by line, each cut short, however long a line runs.
+    #[test]
+    fn log_lines_are_cut_short() {
+        let mut text = b"short\r\n".to_vec();
+        text.extend(std::iter::repeat_n(b'x', 100_000));
+        text.extend_from_slice(b"\nlast");
+        let mut got = Vec::new();
+        log_lines(std::io::BufReader::with_capacity(64, &text[..]), 10, |l| got.push(String::from_utf8_lossy(l).into_owned()));
+        assert_eq!(got, vec!["short".to_string(), "x".repeat(10), "last".to_string()]);
+    }
+
     const SCRIPT: &str = r#"
 import os, sys, time
 import hybridslicer_plugin as hs
@@ -537,6 +662,10 @@ def work(data, p):
         raise RuntimeError("stopped")
     if act == "stubborn":
         time.sleep(60)
+    if act == "chatty":
+        while True:
+            hs.progress(1, 2)
+            time.sleep(0.002)
     return b""
 
 @hs.event
@@ -669,6 +798,10 @@ hs.main()
         assert_eq!(run(&p, "stubborn", b"", &soon(200)).unwrap_err(), "Cancelled");
         assert!(t.elapsed() < Duration::from_secs(10));
         assert_ne!(pid(&p), before);
+        // Nor does a steady stream of progress keep it from being ended.
+        let t = Instant::now();
+        assert_eq!(run(&p, "chatty", b"", &soon(200)).unwrap_err(), "Cancelled");
+        assert!(t.elapsed() < Duration::from_secs(10));
         p.stop();
         let _ = std::fs::remove_dir_all(&dir);
     }

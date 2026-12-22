@@ -233,6 +233,12 @@ fn attach_parent_console() {
     }
 }
 
+/// Ends the program with `code`, ending the plugins that run as programs of their own first.
+pub fn exit(code: i32) -> ! {
+    plugins::process::stop_all();
+    std::process::exit(code)
+}
+
 fn main() {
     // On Windows an update's helper starts this program to finish installing the update.
     if app::finish_update() {
@@ -248,9 +254,7 @@ fn main() {
     // The Python that Python plugins run with, chosen in Preferences.
     plugins::process::set_python(&prefs::Prefs::load().plugins.python);
     if std::env::args().any(|a| a == "--mcp") {
-        let code = mcp::run();
-        plugins::process::stop_all();
-        std::process::exit(code);
+        exit(mcp::run());
     }
     #[cfg(windows)]
     attach_parent_console();

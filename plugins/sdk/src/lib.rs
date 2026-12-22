@@ -489,6 +489,7 @@ pub mod native {
                 }
                 Some("event") => {
                     CURRENT.store(id, Ordering::Relaxed);
+                    CANCELLED.store(false, Ordering::Relaxed);
                     let e = serde_json::to_vec(&h["event"]).unwrap_or_default();
                     match event {
                         Some(f) => f(&e),

@@ -728,7 +728,7 @@ impl App {
                 Ok(p) if matches!(p.manifest.kind, crate::plugins::manifest::Kind::Generator | crate::plugins::manifest::Kind::MeshTool) => {
                     if let Err(e) = app.run_model_plugin_now(egui_ctx, p, &opts.plugin_params) {
                         eprintln!("{e}");
-                        std::process::exit(2);
+                        crate::exit(2);
                     }
                 }
                 Ok(p) => {
@@ -743,7 +743,7 @@ impl App {
                 }
                 Err(e) => {
                     eprintln!("{}: {e}", file.display());
-                    std::process::exit(2);
+                    crate::exit(2);
                 }
             }
         }

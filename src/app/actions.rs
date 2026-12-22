@@ -1077,12 +1077,12 @@ impl App {
             };
             if let Err(e) = bytes.and_then(|b| crate::save::write(&path, &b)) {
                 eprintln!("Couldn't save: {e}");
-                std::process::exit(1);
+                crate::exit(1);
             }
         } else if self.resin() {
             let (Some(res), Some(job)) = (self.resin_result.clone(), self.resin_job.clone()) else {
                 eprintln!("Nothing was sliced, so nothing was saved.");
-                std::process::exit(1);
+                crate::exit(1);
             };
             let format = match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
                 "ctb" => export::ResinFormat::Ctb,
@@ -1104,16 +1104,16 @@ impl App {
             let thumb = project::render_thumbnail(&[job.solid.clone()], 400, 300, tint);
             if let Err(e) = export::export(&path, format, &job, &res, Some(&thumb), &Progress::default()) {
                 eprintln!("Couldn't save: {e}");
-                std::process::exit(1);
+                crate::exit(1);
             }
         } else {
             let Some(res) = self.fdm_result.clone() else {
                 eprintln!("Nothing was sliced, so nothing was saved.");
-                std::process::exit(1);
+                crate::exit(1);
             };
             if let Err(e) = crate::save::write(&path, &crate::fdm::file_bytes(&res.gcode, &path)) {
                 eprintln!("Couldn't save: {e}");
-                std::process::exit(1);
+                crate::exit(1);
             }
         }
         println!("Saved {}", path.display());
