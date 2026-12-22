@@ -13,6 +13,11 @@ use craft_ui::menu::{Menu, MenuItem as Row};
 /// Shows the menu that a right click on `opener` opens, named `label` for screen readers.
 /// Returns the command of the row chosen this frame.
 pub fn show(ui: &mut egui::Ui, opener: &egui::Response, label: &str, nodes: &[Node]) -> Option<CommandRef> {
+    // craft-ui opens the menu wherever the right button is let go, also at the end of a drag.
+    // Dragging with it moves the view, so a closed menu isn't shown the frame such a drag ends.
+    if right_drag_ended(ui.ctx()) && !was_open(ui.ctx(), opener.id) {
+        return None;
+    }
     let shown = Menu::context(label.to_owned(), opener).show(ui, |ui, _| rows(ui, nodes)).inner;
     // The body runs only while the menu is open.
     let open = shown.is_some();
@@ -23,6 +28,12 @@ pub fn show(ui: &mut egui::Ui, opener: &egui::Response, label: &str, nodes: &[No
 /// Whether the menu of `opener` was open last frame, so the opener can leave out its tooltip.
 pub fn was_open(ctx: &egui::Context, opener: egui::Id) -> bool {
     ctx.data(|d| d.get_temp(open_id(opener))).unwrap_or(false)
+}
+
+/// Whether the right button was let go this frame after moving too far for a click. Holding it
+/// still for long is no drag.
+fn right_drag_ended(ctx: &egui::Context) -> bool {
+    ctx.input(|i| i.pointer.button_released(egui::PointerButton::Secondary) && !i.pointer.could_any_button_be_click())
 }
 
 fn open_id(opener: egui::Id) -> egui::Id {
@@ -71,5 +82,43 @@ fn runs(node: &Node) -> bool {
         Node::Item(item) => item.enabled,
         Node::Submenu { children, .. } => children.iter().any(runs),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Event, Modifiers, PointerButton, Pos2, pos2};
+
+    /// Presses the right button at the first point, moves through the rest and lets go `held`
+    /// seconds later. Returns whether that counts as the end of a drag.
+    fn right_button(path: &[Pos2], held: f64, modifiers: Modifiers) -> bool {
+        let ctx = egui::Context::default();
+        let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Secondary, pressed, modifiers };
+        let frame = |time, events| {
+            let mut ended = false;
+            let input = egui::RawInput { time: Some(time), events, ..Default::default() };
+            ctx.run_ui(input, |ui| ended = right_drag_ended(ui.ctx())).textures_delta.clear();
+            ended
+        };
+        assert!(!frame(0.0, vec![Event::PointerMoved(path[0]), button(path[0], true)]));
+        for p in path {
+            assert!(!frame(held / 2.0, vec![Event::PointerMoved(*p)]), "the button is still down");
+        }
+        let ended = frame(held, vec![button(path[path.len() - 1], false)]);
+        assert!(!frame(held + 0.1, vec![]), "only the frame the button is let go counts");
+        ended
+    }
+
+    #[test]
+    fn a_right_drag_opens_no_menu_but_a_right_click_does() {
+        let (a, b) = (pos2(100.0, 100.0), pos2(180.0, 140.0));
+        for modifiers in [Modifiers::NONE, Modifiers::SHIFT] {
+            assert!(right_button(&[a, b], 0.3, modifiers), "a drag");
+            assert!(right_button(&[a, b, a], 0.3, modifiers), "a drag that comes back to where it began");
+            assert!(!right_button(&[a], 0.1, modifiers), "a click");
+            assert!(!right_button(&[a, a + egui::vec2(2.0, 1.0)], 0.1, modifiers), "a click with a shaky hand");
+            assert!(!right_button(&[a], 3.0, modifiers), "a slow click");
+        }
     }
 }
