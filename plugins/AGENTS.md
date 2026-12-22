@@ -1,7 +1,8 @@
 # Writing a HybridSlicer plugin (notes for AI agents and people)
 
 A plugin is one `.wasm` file with its manifest inside. The full contract is
-`docs/plugins.md`; this is the short way through it.
+`docs/plugins.md`; this is the short way through it. Write WebAssembly unless the job really
+can't be done in the sandbox: see "Python or a native program" at the end.
 
 ## Steps
 
@@ -62,3 +63,21 @@ A plugin is one `.wasm` file with its manifest inside. The full contract is
 - Keep each call small. A layer call has 50 million instructions and 60 seconds; use
   `"mode": "whole"` only when a change must see several layers at once.
 - Raise `version` with every change you hand out.
+
+## Python or a native program
+
+A plugin may also be a Python script or a program built for each computer, packed as a
+`.hsplugin` package ("Runtimes" in `docs/plugins.md`). Choose this only when the sandbox is too
+small: a large engine to reuse, a library only Python has, or work too heavy for the instruction
+budget. Such a plugin runs with the person's rights, and installing it always warns them.
+
+- **Python:** copy `template-python`, put `sdk-python/hybridslicer_plugin.py` beside `main.py`
+  (its `build.sh` does), and write the work with one of its decorators. Print nothing to standard
+  output: it carries the protocol; use `hs.log`. Pack with `./build.sh`, then check and try the
+  `.hsplugin` exactly as step 4 does with a `.wasm`.
+- **Rust:** keep the same source; add `src/main.rs` calling `plugin::hs_main()` and build with
+  `cargo build --release --bin <name>` (see `examples/subdivide/build.sh native`). Pack the
+  program per system under `"runtime": {"type": "native", "entry": {"linux-x86_64": ...}}`.
+- Even outside the sandbox, read and write only what the job needs, keep to the plugin's data
+  folder (`HYBRIDSLICER_PLUGIN_DATA`), and say in the description what the plugin reaches for
+  (files, network) beyond its input.

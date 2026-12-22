@@ -16,7 +16,7 @@ const MANUAL_URI: &str = "hybridslicer://manual";
 
 /// Everything the server offers, with the shape of each tool's input.
 pub(crate) fn tool_list() -> Value {
-    let plugins = json!({"type": "array", "description": "Plugins to run in this slice, in order, without installing them: each {\"path\": \"file.wasm\"} or {\"id\": \"an installed plugin\"}, with optional \"params\" (its values; missing ones take the plugin's defaults). G-code and layer plugins change the print; a file format plugin writes the file when output_path ends in one of its endings.", "items": {"type": "object", "properties": {"path": {"type": "string"}, "id": {"type": "string"}, "params": {"type": "object"}}}});
+    let plugins = json!({"type": "array", "description": "Plugins to run in this slice, in order, without installing them: each {\"path\": \"file.wasm or package.hsplugin\"} or {\"id\": \"an installed plugin\"}, with optional \"params\" (its values; missing ones take the plugin's defaults). G-code and layer plugins change the print; a file format plugin writes the file when output_path ends in one of its endings.", "items": {"type": "object", "properties": {"path": {"type": "string"}, "id": {"type": "string"}, "params": {"type": "object"}}}});
     let models = json!({
         "type": "array",
         "description": "Model files (STL, OBJ, 3MF, PLY, glTF/GLB, FBX, STEP). Each is a path, or an object {path, scale, rotate_z (degrees), x, y (mm, centre on the bed), filament (1-based tool), copies}. Models without x and y are arranged automatically.",
@@ -106,8 +106,8 @@ pub(crate) fn tool_list() -> Value {
         },
         {
             "name": "plugin_check",
-            "description": "Check a plugin file (.wasm) without installing it: the module, its manifest, imports, permissions and commands. Returns {ok, ...} with the manifest's details, or the reason it can't be used. Plugins are written as described in docs/plugins.md and plugins/AGENTS.md.",
-            "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "The .wasm file."}}, "required": ["path"]},
+            "description": "Check a plugin without installing it (a .wasm file, a .hsplugin package or a package folder): its manifest, how it runs (runtime: wasm in the sandbox, or native/python as a trusted program of its own), imports, permissions and commands. Returns {ok, ...} with the manifest's details, or the reason it can't be used. Plugins are written as described in docs/plugins.md and plugins/AGENTS.md.",
+            "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "The .wasm file, .hsplugin package or package folder."}}, "required": ["path"]},
             "annotations": {"readOnlyHint": true}
         },
         {

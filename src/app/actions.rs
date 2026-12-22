@@ -1408,7 +1408,7 @@ impl App {
         if dropped.is_empty() {
             return;
         }
-        let (plugins, dropped): (Vec<PathBuf>, Vec<PathBuf>) = dropped.into_iter().partition(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("wasm")));
+        let (plugins, dropped): (Vec<PathBuf>, Vec<PathBuf>) = dropped.into_iter().partition(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("wasm")) || crate::plugins::package::is_package_file(p));
         if !plugins.is_empty() {
             self.install_plugins_from(ctx, &plugins);
         }

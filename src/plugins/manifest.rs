@@ -266,6 +266,121 @@ pub struct Contributions {
     pub toolbar: Vec<ToolbarButton>,
 }
 
+/// How a plugin's code runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RuntimeKind {
+    /// A WebAssembly module in the sandbox (`sandbox.rs`).
+    #[default]
+    Wasm,
+    /// A program built for this computer, started as its own process (`process.rs`).
+    Native,
+    /// A Python script, run by the Python the person picked in Preferences.
+    Python,
+}
+
+impl RuntimeKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            RuntimeKind::Wasm => "WebAssembly (sandboxed)",
+            RuntimeKind::Native => "Program for this computer",
+            RuntimeKind::Python => "Python script",
+        }
+    }
+
+    /// Whether the plugin runs outside the sandbox, with the person's own rights.
+    pub fn trusted(self) -> bool {
+        self != RuntimeKind::Wasm
+    }
+}
+
+/// `runtime` in the manifest of a plugin package (`.hsplugin`): what to run, and how.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Runtime {
+    #[serde(rename = "type", default)]
+    pub kind: RuntimeKind,
+    /// The file to run, relative to the package: one path, or for `native` one path per system
+    /// (`linux-x86_64`, `windows-x86_64`, `macos-aarch64`, ...).
+    #[serde(default)]
+    pub entry: Value,
+    /// For `python`: the versions it needs, like `>=3.9`.
+    #[serde(default)]
+    pub python: String,
+}
+
+/// The system names a native plugin lists its programs under.
+pub const SYSTEMS: &[&str] = &["linux-x86_64", "linux-aarch64", "windows-x86_64", "windows-aarch64", "macos-x86_64", "macos-aarch64"];
+
+/// This computer's name in [`SYSTEMS`].
+pub fn this_system() -> String {
+    let os = match std::env::consts::OS {
+        "macos" => "macos",
+        "windows" => "windows",
+        _ => "linux",
+    };
+    format!("{os}-{}", std::env::consts::ARCH)
+}
+
+/// The longest a plugin running as its own program may ask to work on one job, in seconds.
+pub const MAX_TIME: u64 = 1800;
+
+impl Runtime {
+    /// The file to run on this computer, relative to the package.
+    pub fn entry_here(&self) -> Result<String, String> {
+        match (&self.kind, &self.entry) {
+            (RuntimeKind::Native, Value::Object(m)) => {
+                let here = this_system();
+                m.get(&here).and_then(Value::as_str).map(str::to_owned).ok_or_else(|| {
+                    format!("The plugin has no program for this computer ({here}); it has one for {}.", m.keys().cloned().collect::<Vec<_>>().join(", "))
+                })
+            }
+            (_, Value::String(s)) => Ok(s.clone()),
+            _ => Err("The plugin's runtime needs an \"entry\": the file to run.".into()),
+        }
+    }
+
+    fn check(&self) -> Result<(), String> {
+        let paths: Vec<&str> = match (&self.kind, &self.entry) {
+            (RuntimeKind::Native, Value::Object(m)) => {
+                if m.is_empty() {
+                    return Err("A native plugin's \"entry\" must name at least one program.".into());
+                }
+                for k in m.keys() {
+                    if !SYSTEMS.contains(&k.as_str()) {
+                        return Err(format!("A native plugin's \"entry\" lists {k:?}; the systems are {}.", SYSTEMS.join(", ")));
+                    }
+                }
+                m.values().map(|v| v.as_str().ok_or("Each program in \"entry\" must be a path.".to_string())).collect::<Result<_, _>>()?
+            }
+            (RuntimeKind::Native, Value::String(_)) => return Err("A native plugin's \"entry\" must name its program per system, like {\"linux-x86_64\": \"bin/plugin\"}.".into()),
+            (_, Value::String(s)) => vec![s.as_str()],
+            (RuntimeKind::Wasm, Value::Null) => vec![],
+            _ => return Err("The plugin's runtime needs an \"entry\": the file to run.".into()),
+        };
+        for p in paths {
+            if !is_package_path(p) {
+                return Err(format!("The entry {p:?} must be a path inside the package, like bin/plugin or main.py."));
+            }
+        }
+        if self.kind == RuntimeKind::Python && !self.python.is_empty() {
+            version_fits(&self.python, "3.0.0")?;
+        }
+        if self.kind != RuntimeKind::Python && !self.python.is_empty() {
+            return Err("Only a Python plugin's runtime names a \"python\" version.".into());
+        }
+        Ok(())
+    }
+}
+
+/// A relative path of a file in a package: parts of letters, digits, `.`, `_`, `-` and spaces,
+/// joined by `/`, none of them `.` or `..`.
+pub fn is_package_path(p: &str) -> bool {
+    !p.is_empty()
+        && p.len() <= 512
+        && p.split('/').all(|part| !part.is_empty() && part != "." && part != ".." && part.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ' ')))
+}
+
 /// What a plugin may do beyond its own work. The person agrees to these when installing it.
 pub const PERMISSIONS: &[&str] = &["progress", "settings", "commands", "ui.card", "ui.menu", "ui.toolbar"];
 
@@ -303,6 +418,13 @@ pub struct Manifest {
     /// For an exporter: which printer's print it writes, `fdm` or `resin`.
     #[serde(default)]
     pub printer: Printer,
+    /// How its code runs. Left out: a WebAssembly module in the sandbox.
+    #[serde(default)]
+    pub runtime: Runtime,
+    /// For a plugin that runs as its own program: the most seconds one job may take, when it
+    /// needs more than the usual 300.
+    #[serde(default)]
+    pub time: Option<u64>,
     /// Its own text in other languages, keyed by language and then by the English text.
     #[serde(default)]
     pub translations: BTreeMap<String, BTreeMap<String, String>>,
@@ -406,6 +528,15 @@ impl Manifest {
                 return Err(format!("The plugin asks to run {c:?}, which plugins can't run. They may run: {}.", super::commands::ALLOWED.join(", ")));
             }
         }
+        self.runtime.check()?;
+        if let Some(t) = self.time {
+            if !self.runtime.kind.trusted() {
+                return Err("Only a plugin that runs as its own program may ask for more \"time\"; WebAssembly plugins have fixed limits.".into());
+            }
+            if t == 0 || t > MAX_TIME {
+                return Err(format!("The plugin asks for {t} seconds; it may ask for 1 to {MAX_TIME}."));
+            }
+        }
         if self.kind == Kind::Exporter {
             if self.extensions.is_empty() {
                 return Err("A file format plugin must list the file name endings it writes in \"extensions\".".into());
@@ -499,7 +630,7 @@ fn check_param(name: &str, p: &Param) -> Result<(), String> {
 }
 
 /// Whether `version` meets a requirement like `>=0.33.0`, `0.33` or `>=0.33.0, <0.40`.
-fn version_fits(req: &str, version: &str) -> Result<bool, String> {
+pub fn version_fits(req: &str, version: &str) -> Result<bool, String> {
     let parse = |s: &str| -> Option<(u32, u32, u32)> {
         let mut it = s.trim().split('.').map(|p| p.parse::<u32>().ok());
         Some((it.next()??, it.next().unwrap_or(Some(0))?, it.next().unwrap_or(Some(0))?))
@@ -539,6 +670,13 @@ mod tests {
         assert_eq!(list(&props["permissions"]["items"]["enum"]), PERMISSIONS);
         assert_eq!(list(&props["commandAllowlist"]["items"]["enum"]), super::super::commands::ALLOWED);
         assert_eq!(list(&schema["$defs"]["toolbarButton"]["properties"]["icon"]["anyOf"][0]["enum"]), ICONS);
+        let runtimes: Vec<String> = [RuntimeKind::Wasm, RuntimeKind::Native, RuntimeKind::Python].iter().map(|k| serde_json::to_value(k).unwrap().as_str().unwrap().to_owned()).collect();
+        assert_eq!(list(&props["runtime"]["properties"]["type"]["enum"]), runtimes);
+        let systems: Vec<&String> = props["runtime"]["properties"]["entry"]["anyOf"][1]["properties"].as_object().unwrap().keys().collect();
+        let mut ours = SYSTEMS.to_vec();
+        ours.sort();
+        assert_eq!(systems, ours);
+        assert_eq!(props["time"]["maximum"].as_u64(), Some(MAX_TIME));
         // Every field the schema names is one the host reads, and the other way round for the
         // example manifests: each of them parses and uses only fields the schema knows.
         let fields: Vec<&String> = props.as_object().unwrap().keys().collect();
@@ -546,10 +684,10 @@ mod tests {
         assert!(Manifest::parse(manifest.to_string().as_bytes()).is_ok());
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("plugins");
         let mut seen = 0;
-        for sub in ["examples", "template"] {
+        for sub in ["examples", "template", "template-python"] {
             let Ok(entries) = std::fs::read_dir(dir.join(sub)) else { continue };
             for e in entries.flatten() {
-                let f = if sub == "template" { dir.join(sub).join("manifest.json") } else { e.path().join("manifest.json") };
+                let f = if sub.starts_with("template") { dir.join(sub).join("manifest.json") } else { e.path().join("manifest.json") };
                 let Ok(text) = std::fs::read(&f) else { continue };
                 Manifest::parse(&text).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
                 let v: Value = serde_json::from_slice(&text).unwrap();
@@ -635,5 +773,33 @@ mod tests {
         assert!(!version_fits(">=0.30, <0.40", "0.40.0").unwrap());
         assert!(version_fits("0.33", "0.33.0").unwrap());
         assert!(version_fits("x", "0.33.0").is_err());
+    }
+
+    #[test]
+    fn runtimes_are_checked() {
+        let m = |extra: &str| Manifest::parse(format!(r#"{{"id": "a.b", "name": "A", "version": "1", "kind": "ui"{extra}}}"#).as_bytes());
+        assert!(m("").is_ok_and(|m| m.runtime.kind == RuntimeKind::Wasm));
+        let py = m(r#", "runtime": {"type": "python", "entry": "main.py", "python": ">=3.9"}, "time": 900"#).unwrap();
+        assert_eq!((py.runtime.kind, py.runtime.entry_here().unwrap(), py.time), (RuntimeKind::Python, "main.py".to_string(), Some(900)));
+        let native = m(r#", "runtime": {"type": "native", "entry": {"linux-x86_64": "bin/a", "windows-x86_64": "bin/a.exe", "macos-aarch64": "bin/a-mac", "linux-aarch64": "bin/a-arm", "macos-x86_64": "bin/a-macx", "windows-aarch64": "bin/a-arm.exe"}}"#).unwrap();
+        assert!(native.runtime.entry_here().unwrap().starts_with("bin/a"));
+        let only_other = m(r#", "runtime": {"type": "native", "entry": {"windows-aarch64": "x.exe"}}"#).unwrap();
+        if this_system() != "windows-aarch64" {
+            assert!(only_other.runtime.entry_here().unwrap_err().contains("no program for this computer"));
+        }
+        for bad in [
+            r#", "runtime": {"type": "python", "entry": "../main.py"}"#,
+            r#", "runtime": {"type": "python", "entry": "/etc/main.py"}"#,
+            r#", "runtime": {"type": "python"}"#,
+            r#", "runtime": {"type": "native", "entry": "bin/a"}"#,
+            r#", "runtime": {"type": "native", "entry": {"amiga-68k": "a"}}"#,
+            r#", "runtime": {"type": "native", "entry": {"linux-x86_64": "a"}, "python": ">=3"}"#,
+            r#", "runtime": {"type": "python", "entry": "m.py", "python": "three"}"#,
+            r#", "runtime": {"type": "lua", "entry": "m.lua"}"#,
+            r#", "time": 60"#,
+            r#", "runtime": {"type": "python", "entry": "m.py"}, "time": 99999"#,
+        ] {
+            assert!(m(bad).is_err(), "{bad} should be refused");
+        }
     }
 }

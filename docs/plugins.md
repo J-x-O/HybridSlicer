@@ -1,9 +1,13 @@
 # Plugins: the WebAssembly plugin interface (ABI 1)
 
-A HybridSlicer plugin is one `.wasm` file: a small WebAssembly program with a manifest inside
-it. The same file works on Linux, Windows and macOS. HybridSlicer runs it in a sandbox, so a
-plugin can't read or change files, use the network, see the clock or reach the rest of the
+A HybridSlicer plugin is usually one `.wasm` file: a small WebAssembly program with a manifest
+inside it. The same file works on Linux, Windows and macOS. HybridSlicer runs it in a sandbox,
+so a plugin can't read or change files, use the network, see the clock or reach the rest of the
 program. It gets what HybridSlicer hands it and gives back an answer.
+
+A plugin can also be a program built for each computer, or a Python script, packed as a
+`.hsplugin` package. Those run outside the sandbox, with the person's rights; see
+[Runtimes](#runtimes-webassembly-native-programs-and-python).
 
 PhotoCraft and VectorCraft, the other Craft apps, use the same model (wasmi, a JSON manifest,
 values checked by the host, cards the host draws). This page is HybridSlicer's own contract.
@@ -76,6 +80,111 @@ to the next except what a plugin with the `settings` permission stores.
 A failed call (a trap, a spent budget, an answer outside the plugin's memory, a negative return
 code) stops the slice with an error that names the plugin. The slice never quietly goes on
 without it. The Cancel button stops a running plugin.
+
+## Runtimes: WebAssembly, native programs and Python
+
+Most plugins are one `.wasm` file, run in the sandbox above. A plugin may instead run as a
+**program of its own**: a program built for each computer (`native`, written in Rust or any
+other language) or a Python script (`python`). Such a plugin is faster (no interpreter, no
+instruction budget), can use any library, and can reuse code written for other programs.
+It gets the same input and values and gives the same answers as a WebAssembly plugin, so
+every kind, card, event and command works the same way.
+
+**It is not in the sandbox.** It runs with the person's own rights: it can read and change
+their files and use the network, like any program they start. So installing one always asks
+first, with a warning, even when it lists no permissions. The answer belongs to the package's
+exact files (their SHA-256): a changed package asks again. Write such a plugin only when the
+sandbox is really too small for the job, and never do more than the job needs.
+
+### Packages (`.hsplugin`)
+
+A plugin that names its runtime comes as a **package**: a zip file ending in `.hsplugin`
+(or, for trying it, the unpacked folder) with `manifest.json` at the top and the files it
+needs. Zipping the folder itself is fine too; one folder around everything is left out.
+Installing unpacks it to `plugins/<id>/` in the settings folder. Hidden files and
+`__pycache__` folders are left out; links are refused. At most 20,000 files and 2 GiB.
+
+The manifest gains `runtime`, and may ask for more `time`:
+
+```json
+"runtime": {"type": "python", "entry": "main.py", "python": ">=3.9"},
+"time": 900
+```
+
+```json
+"runtime": {"type": "native", "entry": {"linux-x86_64": "bin/plugin", "windows-x86_64": "bin/plugin.exe", "macos-aarch64": "bin/plugin-mac"}}
+```
+
+| Field | Meaning |
+|---|---|
+| `runtime.type` | `wasm` (the module named by `entry` runs in the sandbox, as a `.wasm` file does), `native` or `python`. |
+| `runtime.entry` | The file to run, relative to the package. For `native`, one program per system: `linux-x86_64`, `linux-aarch64`, `windows-x86_64`, `windows-aarch64`, `macos-x86_64`, `macos-aarch64`. A package with no program for the computer it is installed on is refused, naming the systems it has. |
+| `runtime.python` | For `python`: the versions it needs, like `>=3.9`. |
+| `time` | For `native` and `python`: the most seconds one whole job may take, 1 to 1800, when it needs more than the usual 300. The install question shows it. |
+
+**Python** plugins run with the Python chosen under **File › Preferences › Plugins** (a command
+such as `python3` or a full path; empty means `python3`, or `py -3` on Windows). Installing
+checks its version against `runtime.python`. The script runs with `-u -B`, so it writes no
+`__pycache__` into the package.
+
+The program starts the first time the plugin is needed and keeps running until HybridSlicer
+closes, so it starts up once, not on every event. Calls reach it one at a time. Its working
+folder is the plugin's own data folder (`plugins/data/<id>/`), and it gets the environment
+variables `HYBRIDSLICER_PLUGIN_DIR` (the package), `HYBRIDSLICER_PLUGIN_DATA` (the data folder)
+and `HYBRIDSLICER_VERSION`. Whatever it writes to its error output goes to the log, at most
+200 lines a call.
+
+Limits that stay: the time per call (60 s for an event or one layer, 300 s or `time` for a
+whole job), the size of the answer, and the Cancel button. A call that fails because the
+program reported an error leaves it running. One that crashes, runs out of time, ignores
+Cancel for 2 s or sends something that isn't a frame ends the program, and the next call
+starts it again.
+
+### Protocol `hs-stdio/1`
+
+The host and the program talk over the program's standard input and output in **frames**: a
+header length (u32, little-endian), the header as UTF-8 JSON (at most 1 MiB) with a `type`,
+then `len` bytes of payload when the header has a `len`. Nothing else may be written to
+standard output.
+
+| From | `type` | Fields | Payload |
+|---|---|---|---|
+| host | `hello` | `protocol`, `abi`, `app` (HybridSlicer's version), `language`, `plugin` (`id`, `version`) | |
+| program | `ready` | `protocol`: `"hs-stdio/1"` | |
+| host | `run` | `id`, `params` (the values with `_context`, as `hs_run` gets them), `len` | the input |
+| host | `event` | `id`, `event` (as `hs_event` gets it) | |
+| program | `result` | `id`, `len` | the answer |
+| program | `error` | `id`, `message` | |
+| host | `cancel` | `id` | |
+| program | `progress` | `done`, `total` (needs `progress`) | |
+| program | `log` | `level` (0 error, 1 warning, 2 info, 3 debug), `text` | |
+| program | `settings.get` / `settings.set` / `settings.delete` | `req`, `key`, `len` for `set` (needs `settings`) | the value for `set` |
+| host | `settings.reply` | `req`, `ok`, `found: false` when there is no value, `message` when not `ok`, `len` | the value for `get` |
+| host | `shutdown` | | |
+
+The program answers `hello` with `ready` within 60 s, then each `run` and `event` with one
+`result` or `error` carrying its `id`. While it works it may send `progress`, `log` and settings
+requests; the host answers settings requests at once. `cancel` asks it to stop the call with
+that `id` (answer with `error`). When its standard input closes, HybridSlicer has gone: exit.
+
+### Writing one
+
+- **Python:** copy `plugins/template-python/` and `plugins/sdk-python/hybridslicer_plugin.py`
+  (one file, put next to `main.py`; nothing to install). Decorate the work with `@hs.gcode`,
+  `@hs.json_run`, `@hs.generator`, `@hs.mesh_tool` or `@hs.run`, and events with `@hs.event`;
+  `hs.progress`, `hs.log`, `hs.cancelled()` and `hs.settings_*` talk to the host. Its
+  `build.sh` packs the `.hsplugin`.
+- **Rust:** the same SDK and source as for WebAssembly. The macros also write `hs_main` for
+  a build that isn't `wasm32`; add a `src/main.rs` that calls it, build with
+  `cargo build --release --bin <name>`, and pack the program with a manifest naming it.
+  `plugins/examples/subdivide` does this with `./build.sh native`; its native and WebAssembly
+  builds give the same answer, byte for byte. `hybridslicer_plugin::native` has `progress`,
+  `log`, `cancelled` and `settings_*` for a native build.
+- **Anything else** that can read and write its standard input and output: follow the protocol.
+
+`--plugin-check`, `--plugin-run`, `--plugins <dir>` and the MCP tools take `.hsplugin` files and
+package folders as they take `.wasm` files. `--plugin-check` says how a package would run
+(`runtime`, `trusted`, `command`) and, for Python, which version it found.
 
 ## ABI 1
 
@@ -525,11 +634,11 @@ and an item in the Add menu. Each adds a cube with `object.add`.
 
 | Tool | Does |
 |---|---|
-| `plugin_check {path}` | checks a `.wasm` file without installing it; the same report as `--plugin-check` |
+| `plugin_check {path}` | checks a `.wasm` file, `.hsplugin` package or package folder without installing it; the same report as `--plugin-check` |
 | `plugins_list` | the installed plugins, with each one's values, defaults and ranges, and the files that failed to load |
 | `slice_filament` / `slice_resin` with `plugins` | slices with the listed plugins, without installing them |
 
-`plugins` is a list of `{"path": "plugin.wasm"}` or `{"id": "an.installed.plugin"}`, each with
+`plugins` is a list of `{"path": "plugin.wasm"}` (or a `.hsplugin` package) or `{"id": "an.installed.plugin"}`, each with
 optional `"params"`; missing values take their defaults. G-code and layer plugins change the
 print. A file format plugin writes the file when `output_path` ends in one of its `extensions`
 (without an `output_path` the file gets the first of them). The answer lists the plugins that
@@ -554,6 +663,9 @@ and the window.
 The host is `src/plugins/`:
 - `manifest.rs`: reading and checking manifests and values;
 - `sandbox.rs`: wasmi, the limits and the host imports;
+- `process.rs`: plugins that run as programs of their own (protocol `hs-stdio/1`), and the
+  Python they run with;
+- `package.rs`: `.hsplugin` packages: listing, hashing, unpacking and placing them;
 - `mod.rs`: loading, installing, removing, and choosing the plugins a print runs;
 - `hooks/`: where plugins step into the slicers: `gcode.rs`, `layers.rs` (both layer kinds),
   `mesh.rs` (generators and model tools) and `export.rs` (file formats);
@@ -563,4 +675,6 @@ The window side is `src/app/plugins.rs` and the Plugins tab in `src/app/settings
 tools are in `src/mcp/tools.rs`. Tests build their plugins from WebAssembly text
 (`plugins::testing`), or use the examples built into `tests/fixtures/plugins`. A test in
 `manifest.rs` keeps the schema's lists (kinds, permissions, commands, icons) in step with the
-host and parses every example manifest and the template's.
+host and parses every example manifest and the templates'. The tests in `process.rs` start
+real Python plugins (skipped when there is no `python3`); `cargo test -- --ignored native_sdk`
+builds `plugins/examples/subdivide` as a program and checks it answers like its `.wasm`.

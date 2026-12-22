@@ -100,6 +100,14 @@ impl PreferencesModel for PrefsWindow {
                 crate::i18n::tr("Updates"),
                 vec![RowSpec::new("updates.check_at_start", crate::i18n::tr("Check for updates at start"), RowKind::Bool(d.updates.check_at_start)).keywords("update release")],
             ),
+            PageSpec::new(
+                "plugins",
+                crate::i18n::tr("Plugins"),
+                vec![RowSpec::new("plugins.python", crate::i18n::tr("Python for plugins"), RowKind::Text(&d.plugins.python))
+                    .placeholder(if cfg!(windows) { "py -3" } else { "python3" })
+                    .help(crate::i18n::tr("The Python that runs plugins written in Python: a command or the full path of the program. Empty uses the usual one."))
+                    .keywords("python plugins script interpreter")],
+            ),
             PageSpec::new("agent", crate::i18n::tr("Agent"), Vec::new())
                 .group(GroupSpec::new(
                     Some(crate::i18n::tr("Agent program")),
@@ -153,6 +161,7 @@ impl PreferencesModel for PrefsWindow {
             ("agent.model", PrefValue::Text(t)) => d.agent.model = t.trim().to_owned(),
             ("agent.ask_first", PrefValue::Bool(on)) => d.agent.ask_first = on,
             ("agent.review", PrefValue::Bool(on)) => d.agent.review = on,
+            ("plugins.python", PrefValue::Text(t)) => d.plugins.python = t.trim().to_owned(),
             _ => {}
         }
     }
@@ -189,6 +198,7 @@ impl PreferencesModel for PrefsWindow {
                 crate::i18n::set_language(&self.draft.general.language);
             }
             "updates" => self.draft.updates = fresh.updates,
+            "plugins" => self.draft.plugins = fresh.plugins,
             "agent" => {
                 // Whether the panel is shown is not a choice of this page.
                 let shown = self.draft.agent.shown;
@@ -256,7 +266,7 @@ mod tests {
         let w = PrefsWindow::new(&Prefs::default());
         let pages = w.pages();
         let ids: Vec<&str> = pages.iter().map(|p| p.id).collect();
-        assert_eq!(ids, ["appearance", "language", "updates", "agent"]);
+        assert_eq!(ids, ["appearance", "language", "updates", "plugins", "agent"]);
         let mut keys: Vec<&str> = pages.iter().flat_map(|p| p.groups.iter().flat_map(|g| g.rows.iter().map(|r| r.key))).collect();
         assert!(pages.iter().all(|p| p.groups.iter().any(|g| !g.rows.is_empty())));
         let n = keys.len();

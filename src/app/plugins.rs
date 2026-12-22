@@ -183,7 +183,7 @@ impl App {
     }
 
     pub fn install_plugin_dialog(&mut self) {
-        let dialog = FileDialog::open_many().filter("HybridSlicer plugins", &["wasm"]).title("Install plugin");
+        let dialog = FileDialog::open_many().filter("HybridSlicer plugins", &["wasm", crate::plugins::package::EXTENSION]).title("Install plugin");
         self.dialogs.ask(dialog, super::dialogs::Pick::InstallPlugin);
     }
 
@@ -208,7 +208,12 @@ impl App {
                     let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                     self.toast(ctx, ToastKind::Bad, format!("{name}: {e}"));
                 }
-                Ok(p) if p.manifest.permissions.is_empty() => self.install_plugin_now(ctx, f),
+                Ok(p) if p.runtime_kind() == crate::plugins::manifest::RuntimeKind::Python && crate::plugins::process::check_python(&p.manifest.runtime.python).is_err() => {
+                    let why = crate::plugins::process::check_python(&p.manifest.runtime.python).err().unwrap_or_default();
+                    self.toast(ctx, ToastKind::Bad, format!("{}: {why}", p.manifest.name));
+                }
+                // A plugin that runs as a program of its own always asks first.
+                Ok(p) if p.manifest.permissions.is_empty() && !p.trusted() => self.install_plugin_now(ctx, f),
                 Ok(p) => self.pending_installs.push(PendingInstall { file: f.clone(), plugin: Arc::new(p) }),
             }
         }
@@ -239,7 +244,7 @@ impl App {
             if crate::plugins::turned_off() {
                 ui.label(RichText::new(i18n::tr("Plugins are turned off for this run.")).color(ui_dim()));
             } else if plugins.is_empty() {
-                ui.label(i18n::tr("No plugins are installed. A plugin is a .wasm file: install it here, or drop it on the window."));
+                ui.label(i18n::tr("No plugins are installed. A plugin is a .wasm or .hsplugin file: install it here, or drop it on the window."));
             }
             for p in &plugins {
                 let m = &p.manifest;
@@ -254,7 +259,8 @@ impl App {
                     });
                 });
                 let by = if m.author.is_empty() { String::new() } else { format!(" · {}", m.author) };
-                ui.label(RichText::new(format!("{}{by} · {}", i18n::tr(m.kind.label()), size_words(p.size))).small().color(ui_dim()));
+                let runs = if p.trusted() { format!(" · {}", i18n::tr(p.runtime_kind().label())) } else { String::new() };
+                ui.label(RichText::new(format!("{}{by} · {}{runs}", i18n::tr(m.kind.label()), size_words(p.size))).small().color(ui_dim()));
                 if !m.description.is_empty() {
                     ui.label(m.tr(&m.description));
                 }
@@ -320,8 +326,22 @@ impl App {
             if let Some(v) = &replaces {
                 ui.label(i18n::tr("It replaces the installed version {version}.").replace("{version}", v));
             }
+            if plugin.trusted() {
+                ui.add_space(6.0);
+                ui.label(RichText::new(i18n::tr("This plugin runs as a program on your computer ({runtime}). Like any program you start, it can read and change your files and use the network. Install it only if you trust where it comes from.").replace("{runtime}", i18n::tr(plugin.runtime_kind().label()))).color(ui_yellow()));
+                if let Some(c) = plugin.command_line() {
+                    // Where the package lies now is a temporary copy: show the file inside it.
+                    let shown = c.replace(&format!("{}{}", plugin.file.display(), std::path::MAIN_SEPARATOR), "");
+                    ui.label(RichText::new(shown).monospace().small().color(ui_dim()));
+                }
+                if let Some(t) = m.time {
+                    ui.label(i18n::tr("It may work up to {seconds} seconds on one job.").replace("{seconds}", &t.to_string()));
+                }
+            }
             ui.add_space(6.0);
-            ui.label(RichText::new(i18n::tr("This plugin may:")).strong());
+            if !m.permissions.is_empty() {
+                ui.label(RichText::new(i18n::tr("This plugin may:")).strong());
+            }
             for p in &m.permissions {
                 ui.label(format!("• {}", i18n::tr(permission_words(p))));
                 if p == "commands" {
@@ -330,8 +350,10 @@ impl App {
                     }
                 }
             }
-            ui.add_space(6.0);
-            ui.label(RichText::new(i18n::tr("Plugins can't read or change your files or use the network.")).small().color(ui_dim()));
+            if !plugin.trusted() {
+                ui.add_space(6.0);
+                ui.label(RichText::new(i18n::tr("Plugins can't read or change your files or use the network.")).small().color(ui_dim()));
+            }
         });
         if answer != Answer::Open || !open {
             self.pending_installs.remove(0);

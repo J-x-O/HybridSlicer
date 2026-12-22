@@ -58,8 +58,8 @@ Every file starts with a `//!` comment saying what it is for; read it first.
 | `src/slicing.rs` | Cutting meshes into layers, shared by both slicers |
 | `src/mcp/` | The MCP server behind `--mcp` (`tools.rs` lists what agents can call) |
 | `src/agent/` | The in-app agent (craft-agent): what it is told, its tool list, which calls wait for an Allow (`context.rs`), and the thread that hands its calls to the window |
-| `src/plugins/` | Plugins: WebAssembly modules run in a wasmi sandbox (`manifest.rs`, `sandbox.rs`, `commands.rs`, `items.rs`, and `hooks/` with `gcode.rs`, `layers.rs`, `mesh.rs`, `export.rs`); the window side is `src/app/plugins.rs`, the MCP tools are in `src/mcp/tools.rs` |
-| `plugins/` | Not built with the app: the plugin SDK (`sdk/`), a `template/` to start from, example plugins and `AGENTS.md` for writing one. `docs/plugin-manifest.schema.json` is the manifest's JSON Schema |
+| `src/plugins/` | Plugins: WebAssembly modules run in a wasmi sandbox (`manifest.rs`, `sandbox.rs`, `commands.rs`, `items.rs`, and `hooks/` with `gcode.rs`, `layers.rs`, `mesh.rs`, `export.rs`), and trusted native or Python plugins in `.hsplugin` packages run as programs of their own (`package.rs`, `process.rs`, protocol `hs-stdio/1`); the window side is `src/app/plugins.rs`, the MCP tools are in `src/mcp/tools.rs` |
+| `plugins/` | Not built with the app: the Rust plugin SDK (`sdk/`, WebAssembly or native), the Python SDK (`sdk-python/`), `template/` and `template-python/` to start from, example plugins and `AGENTS.md` for writing one. `docs/plugin-manifest.schema.json` is the manifest's JSON Schema |
 | `src/i18n/translations.tsv` | Interface text: English, German, French, Spanish, tab-separated |
 | `docs/manual.md` | The user manual; pictures in `docs/manual/images/`, remade by `docs/make-pictures.sh` |
 | `release-notes/vX.Y.Z.md` | One file per release |

@@ -226,6 +226,11 @@ fn an_agent_can_check_list_and_slice_with_plugins() {
     std::fs::write(&bad, b"nonsense").unwrap();
     let r = c.tool("plugin_check", json!({"path": bad.display().to_string()}));
     assert_eq!(r["structuredContent"]["ok"], false, "{r}");
+    // A package folder is read too, and the report says it would run as a trusted program.
+    let py = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("plugins/template-python");
+    let r = c.tool("plugin_check", json!({"path": py.display().to_string()}));
+    assert_eq!(r["structuredContent"]["runtime"], "python", "{r}");
+    assert_eq!(r["structuredContent"]["trusted"], true, "{r}");
 
     let list = c.tool("plugins_list", json!({}));
     let plugins = list["structuredContent"]["plugins"].as_array().unwrap();
