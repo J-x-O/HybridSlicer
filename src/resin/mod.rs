@@ -17,7 +17,7 @@ use crate::geom;
 use crate::mesh::Mesh;
 use crate::profiles::{LayerEngine, ResinMaterial, ResinPrinter, ResinProcess};
 use crate::slicing::{plane_loops, plane_segments, PlaneBuckets, Progress};
-use raster::{find_islands, raster_cpu, IslandInfo, LayerImage, RasterSpec};
+use raster::{drop_flickers, find_islands, raster_cpu, IslandInfo, LayerImage, RasterSpec, SPECK_PIXELS};
 use rayon::prelude::*;
 use std::sync::Arc;
 
@@ -168,9 +168,6 @@ pub struct ResinResult {
     pub island_entries: Vec<IslandEntry>,
     pub engine_note: String,
 }
-
-/// Parts smaller than this get a second look before being called floating.
-const SPECK_PIXELS: u64 = 16;
 
 fn spec_of(job: &ResinJob) -> RasterSpec {
     RasterSpec {
@@ -530,19 +527,7 @@ pub fn slice(job: &ResinJob, gpu: Option<&gpu::GpuRaster>, progress: &Progress) 
                 let mut found = find_islands(&cur, Some(&lower));
                 if i + 1 < n && found.iter().any(|f| f.area_px < SPECK_PIXELS) {
                     let next = spans_of(i + 1);
-                    found.retain(|f| {
-                        if f.area_px >= SPECK_PIXELS {
-                            return true;
-                        }
-                        // Everything lit on this layer except the speck itself.
-                        let mut rest = cur.clone();
-                        for row in f.bbox[1]..f.bbox[3] {
-                            rest[row as usize].retain(|s| !(s.0 < f.bbox[2] && f.bbox[0] < s.1));
-                        }
-                        find_islands(&next, Some(&rest)).iter().any(|c| {
-                            c.bbox[0] < f.bbox[2] && f.bbox[0] < c.bbox[2] && c.bbox[1] < f.bbox[3] && f.bbox[1] < c.bbox[3]
-                        })
-                    });
+                    drop_flickers(&mut found, &cur, &next);
                     ahead = Some(next);
                 }
                 out.push(found);
@@ -1174,12 +1159,12 @@ mod tests {
         m.append(&make_box(Vec3::new(5.0, 4.0, 3.0)).transformed(&Mat4::from_translation(Vec3::new(49.0, 38.0, 10.0))));
         let j = job(m.clone(), Mesh::default());
         let r = slice(&j, None, &Progress::default()).unwrap();
-        let cell = (r.spec.as_ref().unwrap().pixel_area_mm2() as f32).sqrt();
-        let mut tool: Vec<f32> = supports::island_spots(&m, cell, j.process.layer_height).iter().map(|s| s.size_mm2).collect();
+        let grid = supports::spot_grid(&m, &j.printer, &j.process);
+        let mut tool: Vec<f32> = supports::island_spots(&m, grid, j.process.layer_height).iter().map(|s| s.size_mm2).collect();
         tool.sort_by(|a, b| b.total_cmp(a));
         assert_eq!((r.island_entries.len(), tool.len()), (2, 2), "{:?} {tool:?}", r.island_entries);
         for (e, t) in r.island_entries.iter().zip(&tool) {
-            assert!((e.size_mm2 - t).abs() < 0.05 * t + 0.05, "{e:?}, the tool says {t}");
+            assert!((e.size_mm2 - t).abs() < 0.002 * t, "{e:?}, the tool says {t}");
             assert_eq!(e.severity, IslandSeverity::of(*t));
         }
         // The large ball's first layer is far smaller than what hangs there a millimetre up.

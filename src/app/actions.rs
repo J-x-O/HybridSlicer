@@ -755,24 +755,31 @@ impl App {
             return !self.island_jobs.is_empty();
         }
         let step = self.resin_process.layer_height.max(0.01);
-        let pixel = self.resin_printer.size_x / self.resin_printer.res_x.max(1) as f32;
+        let (printer, process) = (self.resin_printer.clone(), self.resin_process.clone());
+        let pixels = (printer.res_x, printer.res_y, printer.size_x, printer.size_y, process.aa_samples(&printer));
         let objects: Vec<PlateObject> = self.plate().objects.clone();
         self.islands.retain(|id, _| objects.iter().any(|o| o.id == *id));
         self.island_jobs.retain(|id, _| objects.iter().any(|o| o.id == *id));
         for o in objects {
-            let key = format!("{}:{:?}:{:?}:{:?}:{}:{step}:{pixel}", o.mesh_id, o.rot, o.scale, o.pivot, o.pos.z);
+            let shape = format!("{}:{:?}:{:?}:{:?}:{}:{step}:{pixels:?}", o.mesh_id, o.rot, o.scale, o.pivot, o.pos.z);
+            // The pixels stay put when the model moves across the plate, so its islands may change a little.
+            let key = format!("{shape}@{}:{}", o.pos.x, o.pos.y);
             if self.islands.get(&o.id).is_some_and(|c| c.key == key) || self.island_jobs.get(&o.id).is_some_and(|j| j.key == key) {
                 continue;
             }
-            // Islands of the old shape would sit in the wrong places.
-            self.islands.remove(&o.id);
+            // Islands of the old shape would sit in the wrong places. After a move they still fit, so
+            // they stay until the new ones are there.
+            if self.islands.get(&o.id).is_some_and(|c| c.key.split('@').next() != Some(shape.as_str())) {
+                self.islands.remove(&o.id);
+            }
             let (tx, rx) = channel();
             let id = o.id;
+            let (printer, process) = (printer.clone(), process.clone());
             std::thread::spawn(move || {
                 let shift = Vec3::new(o.pos.x, o.pos.y, 0.0);
                 let world = o.world_mesh();
-                let cell = supports::spot_cell(&world, pixel);
-                let spots = supports::island_spots(&world, cell, step).into_iter().map(|s| s.moved(-shift)).collect();
+                let grid = supports::spot_grid(&world, &printer, &process);
+                let spots = supports::island_spots(&world, grid, step).into_iter().map(|s| s.moved(-shift)).collect();
                 let _ = tx.send(spots);
             });
             self.island_jobs.insert(id, IslandJob { key, rx });
@@ -1762,6 +1769,44 @@ pub(super) fn delete_pressed(keys: &crate::keys::Keymap, events: &[egui::Event])
         }
         _ => false,
     })
+}
+
+#[cfg(test)]
+mod island_tests {
+    use super::*;
+
+    #[test]
+    fn marks_stay_while_a_moved_model_is_looked_at_again() {
+        let ctx = egui::Context::default();
+        let mut app = App::build(&ctx, None, crate::app::StartOptions { empty: true, no_session: true, ..Default::default() });
+        let mut m = crate::mesh::make_box(Vec3::splat(10.0));
+        m.append(&crate::mesh::make_box(Vec3::splat(3.0)).transformed(&Mat4::from_translation(Vec3::new(14.0, 0.0, 5.0))));
+        let mut o = PlateObject::new("parts", m);
+        o.pos = Vec3::new(40.0, 40.0, 0.0);
+        o.drop_to_plate(0.0);
+        let id = o.id;
+        app.plate_mut().objects.push(o);
+        let found = |app: &mut App| {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while app.refresh_islands() {
+                assert!(std::time::Instant::now() < end, "still looking");
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        };
+        found(&mut app);
+        let (key, count) = (app.islands[&id].key.clone(), app.islands[&id].spots.len());
+        assert_eq!(count, 1);
+        // Moved: the old mark is still there while the search runs, then a new result takes its place.
+        app.plate_mut().objects[0].pos.x += 0.02;
+        app.refresh_islands();
+        assert_eq!(app.islands[&id].spots.len(), 1);
+        found(&mut app);
+        assert!(app.islands[&id].key != key && app.islands[&id].spots.len() == 1);
+        // Turned: the old mark would sit in the wrong place.
+        app.plate_mut().objects[0].rot *= glam::Quat::from_rotation_z(0.5);
+        app.refresh_islands();
+        assert!(!app.islands.contains_key(&id));
+    }
 }
 
 #[cfg(test)]

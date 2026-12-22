@@ -249,10 +249,9 @@ pub struct SupportCache {
     pub skipped: usize,
 }
 
-/// The parts of one object that start in mid-air. Sliding an object across
-/// the plate doesn't change them, so they are kept relative to its position
-/// sideways and only found again when its shape, turn, size or height, or the
-/// layer height, changes.
+/// The parts of one object that start in mid-air, kept relative to its
+/// position sideways. They are found again when its shape, turn, size or place,
+/// the layer height or the printer's pixels change.
 #[derive(Clone)]
 pub struct IslandCache {
     pub key: String,

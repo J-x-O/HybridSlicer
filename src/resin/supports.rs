@@ -4,12 +4,12 @@
 use super::skin::{rounded_skin, Row, SkinBox};
 use crate::geom;
 use crate::mesh::{make_frustum, make_sphere, Bvh, Mesh};
-use crate::profiles::{Bracing, RaftType, ResinProcess};
+use crate::profiles::{Bracing, RaftType, ResinPrinter, ResinProcess};
 use glam::{DVec2, Vec2, Vec3};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::raster::{find_islands, raster_cpu, IslandInfo, RasterSpec};
+use super::raster::{drop_flickers, find_islands, raster_cpu_with, IslandInfo, RasterSpec, Scratch};
 use crate::slicing::{plane_segments, PlaneBuckets};
 
 /// Where a support touches the model. Stored in the object's own coordinates
@@ -309,12 +309,33 @@ pub fn island_cell(mesh: &Mesh) -> f32 {
     0.1f32.max(mn.distance(mx) / 1500.0)
 }
 
-/// The step across for the support tool: the printer's own pixel, `pixel` mm
-/// wide, so a narrow gap beside a small part isn't taken for a join. A little
-/// coarser on large models, to stay quick.
-pub fn spot_cell(mesh: &Mesh, pixel: f32) -> f32 {
+/// The pixels the support tool looks at a model with.
+#[derive(Clone, Copy, Debug)]
+pub struct SpotGrid {
+    /// How wide and deep one is (mm).
+    pub cell: Vec2,
+    /// Edge smoothing samples in one.
+    pub samples: u32,
+}
+
+/// Square pixels without edge smoothing.
+impl From<f32> for SpotGrid {
+    fn from(cell: f32) -> Self {
+        SpotGrid { cell: Vec2::splat(cell), samples: 1 }
+    }
+}
+
+/// The pixels for the support tool: the printer's own, drawn the way the print will be, so both
+/// see the same parts and the same gaps beside them. A little coarser on large models and for
+/// very fine screens, to stay quick.
+pub fn spot_grid(mesh: &Mesh, printer: &ResinPrinter, p: &ResinProcess) -> SpotGrid {
     let (mn, mx) = mesh.bounds();
-    pixel.clamp(0.03, 0.1).max(mn.distance(mx) / 2500.0)
+    let pixel = Vec2::new(printer.size_x / printer.res_x.max(1) as f32, printer.size_y / printer.res_y.max(1) as f32).max(Vec2::splat(1e-3));
+    let side = pixel.max_element();
+    let scale = side.clamp(0.018, 0.1).max(mn.distance(mx) / 3500.0) / side;
+    // Within a rounding error of the printer's own means the printer's own.
+    let scale = if (scale - 1.0).abs() < 1e-4 { 1.0 } else { scale };
+    SpotGrid { cell: pixel * scale, samples: p.aa_samples(printer) }
 }
 
 /// Where each part of the model starts in mid-air, with nothing beneath it:
@@ -322,7 +343,7 @@ pub fn spot_cell(mesh: &Mesh, pixel: f32) -> f32 {
 /// would fall off without a support. `cell` is the size of one step, both
 /// across and up: smaller finds smaller parts but takes longer.
 pub fn island_starts(mesh: &Mesh, cell: f32) -> Vec<(Vec3, Vec3)> {
-    island_scan(mesh, cell, cell, cell).found.into_iter().map(|f| (f.low, f.normal)).collect()
+    island_scan(mesh, cell.into(), cell, cell, false).found.into_iter().map(|f| (f.low, f.normal)).collect()
 }
 
 /// How far above where a part starts the support tool still counts a tip as
@@ -475,24 +496,25 @@ impl IslandSpot {
 }
 
 /// Every part of the model that starts in mid-air, for the support tool.
-/// `cell` is the step across, `step` the step up: the print's layer height
+/// `grid` is the pixels across (`spot_grid`), `step` the step up: the print's layer height
 /// finds the same parts the finished print would have.
-pub fn island_spots(mesh: &Mesh, cell: f32, step: f32) -> Vec<IslandSpot> {
-    let (scan, bvh) = rayon::join(|| island_scan(mesh, cell, step, LOW_REACH_MM), || Bvh::quick(mesh));
+pub fn island_spots(mesh: &Mesh, grid: impl Into<SpotGrid>, step: f32) -> Vec<IslandSpot> {
+    let grid = grid.into();
+    let (scan, bvh) = rayon::join(|| island_scan(mesh, grid, step, LOW_REACH_MM, true), || Bvh::quick(mesh));
     let band = (step * FIRST_LAYERS).max(FIRST_LAYERS_MM);
-    let grow = (0.3 / scan.cell).ceil().max(1.0) as u32;
+    let grow = (0.3 / scan.cell).ceil().max(Vec2::ONE).as_uvec2();
     let spots = scan.found
         .par_iter()
         .map(|f| {
             let rows = island_rows(&scan.spans[f.layer], f.layer.checked_sub(1).map(|k| scan.spans[k].as_slice()), &f.info);
             let mut outline = outline_rects(&rows, f.info.bbox[1], grow, &scan);
             // The lowest point itself is always inside, so a support there holds it.
-            let g = grow as f32 * scan.cell;
-            outline.push([f.low.x - g, f.low.y - g, f.low.x + g, f.low.y + g]);
+            let g = grow.as_vec2() * scan.cell;
+            outline.push([f.low.x - g.x, f.low.y - g.y, f.low.x + g.x, f.low.y + g.y]);
             let bottom = scan.zs[f.layer] as f32 - scan.step * 0.5;
             let z0 = f.low.z.min(bottom);
             let z1 = bottom + band;
-            let area_mm2 = f.info.area_px as f32 * scan.cell * scan.cell;
+            let area_mm2 = f.info.area_px as f32 * scan.cell.element_product();
             let free = free_part(&scan, f, &rows);
             let surface = island_cap(&scan, f, &free, (2.0 * area_mm2.sqrt()).max(CAP_REACH), z0);
             let (lo, hi) = surface.iter().flatten().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
@@ -501,14 +523,14 @@ pub fn island_spots(mesh: &Mesh, cell: f32, step: f32) -> Vec<IslandSpot> {
                 low: f.low,
                 base: bottom,
                 step: scan.step,
-                cell: scan.cell,
+                cell: scan.cell.max_element(),
                 layers: layers
                     .map(|part| {
                         part.iter()
                             .map(|(y, s)| {
                                 // Rows count down from the top.
-                                let y1 = scan.origin.y + (scan.height as f32 - *y as f32) * scan.cell;
-                                [scan.origin.x + s.0 as f32 * scan.cell, y1 - scan.cell, scan.origin.x + s.1 as f32 * scan.cell, y1]
+                                let y1 = scan.origin.y + (scan.height as f32 - *y as f32) * scan.cell.y;
+                                [scan.origin.x + s.0 as f32 * scan.cell.x, y1 - scan.cell.y, scan.origin.x + s.1 as f32 * scan.cell.x, y1]
                             })
                             .collect()
                     })
@@ -567,9 +589,9 @@ fn island_cap(scan: &IslandScan, f: &FoundIsland, free: &FreePart, reach: f32, b
             rows.entry(*y).or_insert_with(Vec::new).push(*s);
             if i < count {
                 // Rows count down from the top.
-                let y1 = scan.origin.y + (scan.height as f32 - *y as f32) * scan.cell;
-                lo = lo.min(Vec2::new(scan.origin.x + s.0 as f32 * scan.cell, y1 - scan.cell));
-                hi = hi.max(Vec2::new(scan.origin.x + s.1 as f32 * scan.cell, y1));
+                let y1 = scan.origin.y + (scan.height as f32 - *y as f32) * scan.cell.y;
+                lo = lo.min(Vec2::new(scan.origin.x + s.0 as f32 * scan.cell.x, y1 - scan.cell.y));
+                hi = hi.max(Vec2::new(scan.origin.x + s.1 as f32 * scan.cell.x, y1));
             }
         }
         own.push(rows);
@@ -583,8 +605,8 @@ fn island_cap(scan: &IslandScan, f: &FoundIsland, free: &FreePart, reach: f32, b
     let out = SHELL_OUT.max(voxel * 1.5);
     // Worked out in a space stretched upwards, where the skin is as thick on every side.
     let real = |z: f32| bottom + z / CAP_FLAT;
-    let row_at = |y: f32| (scan.height as f32 - (y - scan.origin.y) / scan.cell).max(0.0) as usize;
-    let across = |s: &(u32, u32)| (scan.origin.x + s.0 as f32 * scan.cell, scan.origin.x + s.1 as f32 * scan.cell);
+    let row_at = |y: f32| (scan.height as f32 - (y - scan.origin.y) / scan.cell.y).max(0.0) as usize;
+    let across = |s: &(u32, u32)| (scan.origin.x + s.0 as f32 * scan.cell.x, scan.origin.x + s.1 as f32 * scan.cell.x);
     let solid = |row: &mut Row| {
         let z = real(row.z);
         let half = reach * reach - (row.y - centre.y).powi(2);
@@ -643,7 +665,7 @@ pub fn island_support(mesh: &Mesh, bvh: &Bvh, spot: &IslandSpot, others: &[Islan
 
 /// A model sliced into coarse layers, and the parts that start in mid-air in them.
 struct IslandScan {
-    cell: f32,
+    cell: Vec2,
     step: f32,
     /// Where pixel (0, 0) starts, and the number of rows: rows count down from the top.
     origin: Vec2,
@@ -688,7 +710,7 @@ pub fn grown_px<L: std::ops::Deref<Target = Vec<Vec<(u32, u32)>>>>(start: usize,
 /// Follow a part up from its first layer, `rows` from `island_rows`.
 fn free_part(scan: &IslandScan, f: &FoundIsland, rows: &[Vec<(u32, u32)>]) -> FreePart {
     let (layers, most) = follow_up(f.layer, &f.info, rows, scan.step, scan.spans.len(), |k| &scan.spans[k]);
-    FreePart { layers, size_mm2: most as f32 * scan.cell * scan.cell }
+    FreePart { layers, size_mm2: most as f32 * scan.cell.element_product() }
 }
 
 /// A part's spans in each layer while it hangs free, and its largest area in them, in pixels.
@@ -735,29 +757,37 @@ fn follow_up<L: std::ops::Deref<Target = Vec<Vec<(u32, u32)>>>>(
 }
 
 /// `low_reach`: how far down, at least, to look for a part's lowest corner.
-fn island_scan(mesh: &Mesh, cell: f32, step: f32, low_reach: f32) -> IslandScan {
-    let cell = cell.max(0.02);
+/// `as_printed`: on the pixels and layers of the print, which count from the plate's corner, and
+/// without the flickers the check after slicing leaves out. Else both count from the model's own
+/// corner, so automatic supports don't change with its place on the plate.
+fn island_scan(mesh: &Mesh, grid: SpotGrid, step: f32, low_reach: f32, as_printed: bool) -> IslandScan {
+    let cell = grid.cell.max(Vec2::splat(0.01));
     let step = step.max(0.01);
     let mut scan = IslandScan { cell, step, origin: Vec2::ZERO, height: 0, zs: Vec::new(), spans: Vec::new(), found: Vec::new() };
     if mesh.is_empty() {
         return scan;
     }
-    let (mn, mx) = mesh.bounds();
+    let (mut mn, mx) = mesh.bounds();
+    if as_printed {
+        // A hair more, so a corner that is on the grid but for rounding stays on it.
+        let down = |v: f32, step: f32| (v / step + 1e-3).floor() * step;
+        mn = Vec3::new(down(mn.x, cell.x), down(mn.y, cell.y), down(mn.z, step));
+    }
     // Slice coarsely and find every part that starts with nothing beneath it.
-    let width = ((mx.x - mn.x) / cell).ceil() as u32 + 4;
-    let height = ((mx.y - mn.y) / cell).ceil() as u32 + 4;
+    let width = ((mx.x - mn.x) / cell.x).ceil() as u32 + 4;
+    let height = ((mx.y - mn.y) / cell.y).ceil() as u32 + 4;
     let spec = RasterSpec {
         width,
         height,
-        size_x: width as f32 * cell,
-        size_y: height as f32 * cell,
-        samples: 1,
+        size_x: width as f32 * cell.x,
+        size_y: height as f32 * cell.y,
+        samples: grid.samples,
         mirror_x: false,
         mirror_y: false,
     };
     let layer_count = ((mx.z - mn.z) / step).ceil() as usize;
     let zs: Vec<f64> = (0..layer_count).map(|k| (mn.z + (k as f32 + 0.5) * step) as f64).collect();
-    let origin = Vec2::new(mn.x - cell * 2.0, mn.y - cell * 2.0);
+    let origin = mn.truncate() - cell * 2.0;
     // The true lowest corner of each island is where it first touches down.
     // Corners sorted by height make finding it quick, however many islands exist.
     let sorted = || {
@@ -778,35 +808,41 @@ fn island_scan(mesh: &Mesh, cell: f32, step: f32, low_reach: f32) -> IslandScan 
     let (buckets, (by_height, corner_normal)) = rayon::join(|| PlaneBuckets::new(mesh, &zs), || rayon::join(sorted, normals));
     let spans: Vec<Vec<Vec<(u32, u32)>>> = (0..layer_count)
         .into_par_iter()
-        .map(|k| {
-            let mut segs = Vec::new();
-            plane_segments(mesh, &buckets.by_plane[k], zs[k], &mut segs);
-            for s in &mut segs {
+        .map_init(|| (Scratch::default(), Vec::new()), |(scratch, segs), k| {
+            segs.clear();
+            plane_segments(mesh, &buckets.by_plane[k], zs[k], segs);
+            for s in segs.iter_mut() {
                 s[0] -= origin.x;
                 s[2] -= origin.x;
                 s[1] -= origin.y;
                 s[3] -= origin.y;
             }
-            raster_cpu(&segs, &[], &spec).spans(width, height)
+            raster_cpu_with(scratch, segs, &[], &spec).spans(width, height)
         })
         .collect();
     let islands: Vec<Vec<IslandInfo>> = (0..layer_count)
         .into_par_iter()
-        .map(|k| find_islands(&spans[k], if k == 0 { None } else { Some(&spans[k - 1]) }))
+        .map(|k| {
+            let mut found = find_islands(&spans[k], if k == 0 { None } else { Some(&spans[k - 1]) });
+            if let Some(next) = spans.get(k + 1).filter(|_| as_printed) {
+                drop_flickers(&mut found, &spans[k], next);
+            }
+            found
+        })
         .collect();
     // A part only shows once it is a pixel wide, which may be a few thin
     // layers above its lowest corner: look as far down as one step across.
-    let reach = step.max(cell).max(low_reach);
+    let reach = step.max(cell.max_element()).max(low_reach);
     let found = islands.into_par_iter().enumerate().flat_map_iter(|(k, list)| {
         let z_hi = zs[k] as f32 + step;
         let z_lo = zs[k] as f32 - reach * 2.0;
         let first = by_height.partition_point(|i| mesh.v[*i as usize].z < z_lo);
         let (by_height, corner_normal, spans, zs) = (&by_height, &corner_normal, &spans, &zs);
         list.into_iter().filter_map(move |isl| {
-            let x0 = origin.x + (isl.bbox[0] as f32 - 1.0) * cell;
-            let x1 = origin.x + (isl.bbox[2] as f32 + 1.0) * cell;
-            let y0 = origin.y + (height as f32 - isl.bbox[3] as f32 - 1.0) * cell;
-            let y1 = origin.y + (height as f32 - isl.bbox[1] as f32 + 1.0) * cell;
+            let x0 = origin.x + (isl.bbox[0] as f32 - 1.0) * cell.x;
+            let x1 = origin.x + (isl.bbox[2] as f32 + 1.0) * cell.x;
+            let y0 = origin.y + (height as f32 - isl.bbox[3] as f32 - 1.0) * cell.y;
+            let y1 = origin.y + (height as f32 - isl.bbox[1] as f32 + 1.0) * cell.y;
             let in_box = |i: &&u32| {
                 let p = mesh.v[**i as usize];
                 p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1
@@ -815,12 +851,12 @@ fn island_scan(mesh: &Mesh, cell: f32, step: f32, low_reach: f32) -> IslandScan 
             // one shows in the layers under this part's first; a thin tip doesn't.
             let on_another = |i: &&u32| {
                 let p = mesh.v[**i as usize];
-                let (px, py) = (((p.x - origin.x) / cell) as u32, (height as f32 - (p.y - origin.y) / cell).max(0.0) as usize);
+                let (px, py) = (((p.x - origin.x) / cell.x) as u32, (height as f32 - (p.y - origin.y) / cell.y).max(0.0) as usize);
                 let from = (((p.z - mn.z) / step).max(0.0) as usize).saturating_sub(1);
                 (from..k).any(|l| (py.saturating_sub(1)..=py + 1).any(|y| spans[l].get(y).is_some_and(|r| r.iter().any(|s| s.0 <= px + 1 && s.1 + 1 > px))))
             };
             let corners = || by_height[first..].iter().take_while(|i| mesh.v[**i as usize].z <= z_hi).filter(in_box);
-            let lowest = if low_reach > step.max(cell) {
+            let lowest = if low_reach > step.max(cell.max_element()) {
                 // Close beside another part every corner may look like that one's: then the lowest in its own first layer.
                 corners().find(|i| !on_another(i)).or_else(|| corners().find(|i| mesh.v[**i as usize].z >= zs[k] as f32 - step))
             } else {
@@ -898,16 +934,16 @@ fn island_rows(layer: &[Vec<(u32, u32)>], below: Option<&[Vec<(u32, u32)>]>, isl
 
 /// An island's spans made `grow` pixels wider all round, as rectangles in mm.
 /// Rows with the same spans are joined, so a plain shape is only a few rectangles.
-fn outline_rects(rows: &[Vec<(u32, u32)>], top_row: u32, grow: u32, scan: &IslandScan) -> Vec<[f32; 4]> {
+fn outline_rects(rows: &[Vec<(u32, u32)>], top_row: u32, grow: glam::UVec2, scan: &IslandScan) -> Vec<[f32; 4]> {
     if rows.iter().all(|r| r.is_empty()) {
         return Vec::new();
     }
     // Widen across inside each row, then let every row reach `grow` rows up and down.
-    let widened: Vec<Vec<(u32, u32)>> = rows.iter().map(|r| r.iter().map(|s| (s.0.saturating_sub(grow), s.1 + grow)).collect()).collect();
-    let n = rows.len() + 2 * grow as usize;
+    let widened: Vec<Vec<(u32, u32)>> = rows.iter().map(|r| r.iter().map(|s| (s.0.saturating_sub(grow.x), s.1 + grow.x)).collect()).collect();
+    let n = rows.len() + 2 * grow.y as usize;
     let mut grown: Vec<Vec<(u32, u32)>> = vec![Vec::new(); n];
     for (y, r) in widened.iter().enumerate() {
-        for g in 0..=2 * grow as usize {
+        for g in 0..=2 * grow.y as usize {
             grown[y + g].extend(r.iter().copied());
         }
     }
@@ -923,8 +959,8 @@ fn outline_rects(rows: &[Vec<(u32, u32)>], top_row: u32, grow: u32, scan: &Islan
         *r = merged;
     }
     // Rows count down from the top of the picture; the first grown row sits `grow` above the island's first.
-    let first = top_row as i64 - grow as i64;
-    let to_mm = |x: u32, row: i64| Vec2::new(scan.origin.x + x as f32 * scan.cell, scan.origin.y + (scan.height as i64 - row) as f32 * scan.cell);
+    let first = top_row as i64 - grow.y as i64;
+    let to_mm = |x: u32, row: i64| Vec2::new(scan.origin.x + x as f32 * scan.cell.x, scan.origin.y + (scan.height as i64 - row) as f32 * scan.cell.y);
     let mut out = Vec::new();
     let mut y = 0;
     while y < n {
@@ -2914,7 +2950,7 @@ mod tests {
         let at = |size: Vec3, p: Vec3| make_box(size).transformed(&Mat4::from_translation(p));
         let mut m = at(Vec3::new(5.0, 5.0, 20.0), Vec3::new(10.0, 10.0, 0.0));
         m.append(&at(Vec3::new(1.0, 1.0, 3.0), Vec3::new(15.12, 12.0, 10.0)));
-        assert_eq!(island_spots(&m, spot_cell(&m, 0.035), 0.05).len(), 1);
+        assert_eq!(island_spots(&m, 0.035, 0.05).len(), 1);
     }
 
     #[test]
@@ -2991,13 +3027,16 @@ mod tests {
         // Lifted off the plate, as after the first support.
         let lift = Mat4::from_translation(Vec3::new(0.0, 0.0, 3.0 - mn.z));
         let model = mesh;
+        let catalogue = crate::profiles::Catalogue::builtin();
+        let name = std::env::var("HYBRIDSLICER_BENCH_PRINTER").unwrap_or_default();
+        let printer = catalogue.resin_printers.iter().find(|p| p.name.contains(&name)).expect("a printer of that name").clone();
         for step in [0.05, 0.025] {
             // All the window waits for: placing the model, the search, and the marks put in place.
             let t = std::time::Instant::now();
             let mesh = model.transformed(&lift);
-            let cell = spot_cell(&mesh, 0.035);
-            let spots: Vec<IslandSpot> = island_spots(&mesh, cell, step).into_iter().map(|s| s.moved(Vec3::ZERO)).collect();
-            println!("{} triangles, {:.0} mm tall, cell {cell:.2} mm, step {step} mm: {} islands in {:.0} ms", mesh.t.len(), mx.z - mn.z, spots.len(), t.elapsed().as_secs_f64() * 1000.0);
+            let grid = spot_grid(&mesh, &printer, &proc());
+            let spots: Vec<IslandSpot> = island_spots(&mesh, grid, step).into_iter().map(|s| s.moved(Vec3::ZERO)).collect();
+            println!("{} triangles, {:.0} mm tall, pixel {:.0} x {:.0} um, step {step} mm: {} islands in {:.0} ms", mesh.t.len(), mx.z - mn.z, grid.cell.x * 1e3, grid.cell.y * 1e3, spots.len(), t.elapsed().as_secs_f64() * 1000.0);
             // The window asks this again for every frame, with a tip and its ring under each island.
             let bvh = Bvh::new(&mesh);
             let tips: Vec<Vec3> = spots.iter().flat_map(|s| island_support(&mesh, &bvh, s, &spots, &proc())).map(|t| t.pos).collect();
