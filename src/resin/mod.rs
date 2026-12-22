@@ -10,6 +10,7 @@ pub mod gpu;
 pub mod hollow;
 pub mod lumen;
 pub mod raster;
+pub mod skin;
 pub mod supports;
 
 use crate::geom;
