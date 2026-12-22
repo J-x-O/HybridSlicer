@@ -174,6 +174,9 @@ pub struct JobObject {
     pub marks: Option<std::sync::Arc<Vec<u8>>>,
     /// Pieces of a painted model other than the first get no supports of their own.
     pub no_support: bool,
+    /// Supports a support plugin built for this model, in plate coordinates, each with how it
+    /// prints. Empty unless the support type is a plugin.
+    pub added: Vec<(crate::plugins::hooks::support::Role, std::sync::Arc<Mesh>)>,
 }
 
 /// A planned change partway up the print. Calibration towers use these.
@@ -517,6 +520,41 @@ pub fn slice(job: &FdmJob, progress: &Progress) -> Result<FdmResult, String> {
     slice_with(job, &[], progress)
 }
 
+/// The job with the supports a support plugin built for each model. Its warnings, each
+/// with the model's name, go into `warnings`.
+fn plugin_supports(job: &FdmJob, step: &crate::plugins::Step, progress: &Progress, warnings: &mut Vec<String>) -> Result<FdmJob, String> {
+    use crate::plugins::hooks::support;
+    let p = &job.process;
+    let (layers, _) = plan::layer_stack(job);
+    let mut setting = support::Setting {
+        printer: "fdm",
+        bed: [job.printer.bed_x, job.printer.bed_y, job.printer.height],
+        levels: layers.iter().map(|l| l.z).collect(),
+        layer_height: p.layer_height as f64,
+        first_layer_height: p.first_layer_height as f64,
+        line_width: p.line_width as f64,
+        plate_only: p.support_plate_only,
+        xy_gap: p.support_xy_gap as f64,
+        z_gap_layers: p.support_z_gap,
+        ..Default::default()
+    };
+    let mut out = job.clone();
+    let count = out.objects.len().max(1);
+    let name = step.plugin.manifest.tr(&step.plugin.manifest.name).to_string();
+    for (i, o) in out.objects.iter_mut().enumerate() {
+        if o.no_support || o.mesh.is_empty() {
+            continue;
+        }
+        progress.set(0.01 + 0.04 * i as f32 / count as f32, &format!("{name}: supports for {}", o.name));
+        setting.nozzle = job.printer.nozzle_for(o.tool_for(Feature::Support, job.filaments.len().saturating_sub(1))) as f64;
+        let input = support::input(i, &o.name, &o.mesh, &setting, &serde_json::Value::Null);
+        let answer = support::run(step, &input, &progress.plugin_hooks())?;
+        warnings.extend(answer.warnings.iter().map(|w| format!("{}: {w}", o.name)));
+        o.added = answer.pieces.clone();
+    }
+    Ok(out)
+}
+
 /// Slices with the plugins a print has turned on: G-code plugins change the finished file.
 /// With no plugins this is exactly `slice`.
 pub fn slice_with(job: &FdmJob, plugins: &[crate::plugins::Step], progress: &Progress) -> Result<FdmResult, String> {
@@ -538,6 +576,16 @@ pub fn slice_with(job: &FdmJob, plugins: &[crate::plugins::Step], progress: &Pro
         return Err("Layer height can't be larger than the line width.".into());
     }
     let mix_warnings = mix_warnings(job);
+    let mut support_warnings = Vec::new();
+    let supported;
+    let job = match plugins.iter().find(|s| s.plugin.manifest.kind == crate::plugins::manifest::Kind::Support).filter(|_| p.support == crate::profiles::SupportKind::Plugin) {
+        Some(step) => {
+            supported = plugin_supports(job, step, progress, &mut support_warnings)?;
+            lap(&started, "support plugin");
+            &supported
+        }
+        None => job,
+    };
     let split;
     let job = if job.objects.iter().any(|o| o.paint.is_some()) {
         progress.set(0.03, "Splitting the painted colours");
@@ -574,6 +622,7 @@ pub fn slice_with(job: &FdmJob, plugins: &[crate::plugins::Step], progress: &Pro
     }
     report_spans();
     result.warnings.extend(mix_warnings);
+    result.warnings.extend(support_warnings);
     result.warnings.extend(plan.warnings.iter().cloned());
     result.slice_seconds = started.elapsed().as_secs_f32();
     result.contoured_lines = contoured;

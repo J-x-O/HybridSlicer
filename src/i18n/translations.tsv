@@ -1123,3 +1123,6 @@ Plate arranged	Platte angeordnet	Plateau disposé	Placa ordenada
 Print time {time}, {layers} layers	Druckzeit {time}, {layers} Schichten	Durée {time}, {layers} couches	Tiempo {time}, {layers} capas
 Saved {file}	{file} gespeichert	{file} enregistré	{file} guardado
 Last change undone	Letzte Änderung rückgängig gemacht	Dernier changement annulé	Último cambio deshecho
+Plugin not installed	Plugin nicht installiert	Extension non installée	Complemento no instalado
+Supports from a plugin	Stützen aus einem Plugin	Supports d'une extension	Soportes de un complemento
+Tree supports use less plastic and are easier to remove. Installed support plugins add types of their own.	Baumstützen brauchen weniger Kunststoff und lassen sich leichter entfernen. Installierte Stützen-Plugins bringen eigene Arten mit.	Les supports arborescents utilisent moins de plastique et s'enlèvent plus facilement. Les extensions de supports installées ajoutent leurs propres types.	Los soportes de árbol usan menos plástico y se quitan con más facilidad. Los complementos de soportes instalados añaden tipos propios.

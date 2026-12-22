@@ -781,6 +781,9 @@ pub enum SupportKind {
     Tree,
     /// Round branches that bend round the model and grow thicker toward the plate.
     Organic,
+    /// Built by a support plugin, the one `support_plugin` names. Not in `ALL`: the list in the
+    /// window shows each installed support plugin by its own name instead.
+    Plugin,
 }
 
 impl SupportKind {
@@ -791,6 +794,7 @@ impl SupportKind {
             SupportKind::Normal => "Grid supports",
             SupportKind::Tree => "Tree supports",
             SupportKind::Organic => "Organic tree supports",
+            SupportKind::Plugin => "Supports from a plugin",
         }
     }
 }
@@ -1055,6 +1059,10 @@ pub struct FdmProcess {
     pub flow_first_layer: f32,
     // Support
     pub support: SupportKind,
+    /// The id of the plugin that builds the supports when `support` is `Plugin`. Left out of
+    /// saved files while empty.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub support_plugin: String,
     pub support_style: SupportStyle,
     pub support_angle: f32,
     pub support_plate_only: bool,
@@ -1271,6 +1279,7 @@ impl Default for FdmProcess {
             flow_interface: 1.0,
             flow_first_layer: 1.0,
             support: SupportKind::None,
+            support_plugin: String::new(),
             support_style: SupportStyle::Snug,
             support_angle: 35.0,
             support_plate_only: false,

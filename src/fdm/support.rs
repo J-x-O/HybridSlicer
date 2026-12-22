@@ -56,12 +56,14 @@ impl Painted {
 }
 
 pub fn prepare(slices: &[Region], heights: &[f64], p: &FdmProcess, painted: &Painted) -> Prepared {
-    // Enforcers make supports where painted even when supports are off.
+    // Enforcers make supports where painted even when supports are off. A support plugin
+    // builds its own (`plan.rs` adds them), so here it is as good as off.
     let kind = match p.support {
-        SupportKind::None if painted.any_enforcer() => SupportKind::Normal,
+        SupportKind::None | SupportKind::Plugin if painted.any_enforcer() => SupportKind::Normal,
+        SupportKind::Plugin => SupportKind::None,
         k => k,
     };
-    let auto = p.support != SupportKind::None;
+    let auto = !matches!(p.support, SupportKind::None | SupportKind::Plugin);
     if kind == SupportKind::None {
         return Prepared { kind, over: Vec::new(), clear: Vec::new(), clear_idx: Vec::new(), shadow: Vec::new() };
     }
@@ -100,7 +102,7 @@ pub fn prepare(slices: &[Region], heights: &[f64], p: &FdmProcess, painted: &Pai
 /// Supports from the groundwork `prepare` made.
 pub fn generate_from(prep: Prepared, slices: &[Region], heights: &[f64], p: &FdmProcess) -> Vec<SupportLayer> {
     match prep.kind {
-        SupportKind::None => vec![SupportLayer::default(); slices.len()],
+        SupportKind::None | SupportKind::Plugin => vec![SupportLayer::default(); slices.len()],
         SupportKind::Normal => block_supports(prep, slices, p),
         SupportKind::Tree => tree_supports(prep, slices.len(), heights, p),
         SupportKind::Organic => organic_supports(prep, heights, p),

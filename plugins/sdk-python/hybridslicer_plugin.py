@@ -19,6 +19,7 @@ Decorators, one of them for the work and `event` for cards, menu items and butto
     @hs.generator  fn(params: Params) -> Mesh                      (kind generator)
     @hs.gcode      fn(gcode: str, params: Params) -> str           (kind gcode)
     @hs.json_run   fn(doc, params: Params) -> doc                  (kinds fdm-layers, resin-layers)
+    @hs.support    fn(mesh: Mesh, job: dict, params: Params) -> Supports | None   (kind support)
     @hs.event      fn(event: dict) -> dict                         (cards, menus, buttons)
 
 While working, `hs.progress(done, total)`, `hs.log(text, level=2)` and `hs.cancelled()` talk to
@@ -39,7 +40,8 @@ import traceback
 
 PROTOCOL = "hs-stdio/1"
 
-__all__ = ["Mesh", "Params", "run", "mesh_tool", "generator", "gcode", "json_run", "event",
+__all__ = ["Mesh", "Params", "Supports", "PART", "SUPPORT", "INTERFACE",
+           "run", "mesh_tool", "generator", "gcode", "json_run", "support", "event",
            "progress", "log", "cancelled", "settings_get", "settings_set", "settings_delete", "main"]
 
 
@@ -70,6 +72,64 @@ class Mesh:
         out += struct.pack("<%df" % (len(self.vertices) * 3), *(c for v in self.vertices for c in v))
         out += struct.pack("<%dI" % (len(self.triangles) * 3), *(i for t in self.triangles for i in t))
         return bytes(out)
+
+
+# How a piece of the supports prints: like the model and joined to it, as support, or as the
+# dense support right under the model.
+PART, SUPPORT, INTERFACE = 0, 1, 2
+
+
+class Supports:
+    """What a support plugin answers for one model: pieces, each a Mesh in plate coordinates with
+    its role (PART, SUPPORT or INTERFACE), and warnings to show under WORTH CHECKING."""
+
+    def __init__(self):
+        self.pieces = []
+        self.warnings = []
+
+    def add(self, mesh, role=SUPPORT):
+        if role not in (PART, SUPPORT, INTERFACE):
+            raise ValueError("a role is PART, SUPPORT or INTERFACE")
+        self.pieces.append((mesh, role))
+        return self
+
+    def warn(self, text):
+        self.warnings.append(str(text))
+        return self
+
+    def to_bytes(self):
+        whole, roles = Mesh(), bytearray()
+        for mesh, role in self.pieces:
+            base = len(whole.vertices)
+            whole.vertices += mesh.vertices
+            whole.triangles += [(a + base, b + base, c + base) for a, b, c in mesh.triangles]
+            roles += bytes([role]) * len(mesh.triangles)
+        blobs = [whole.to_bytes(), bytes(roles)] if whole.triangles else []
+        return _container(b"HSO1", {"warnings": self.warnings}, blobs)
+
+
+def _container(magic, header, blobs):
+    head = json.dumps(header, separators=(",", ":")).encode("utf-8")
+    out = bytearray(magic) + struct.pack("<I", len(head)) + head + struct.pack("<I", len(blobs))
+    for b in blobs:
+        out += struct.pack("<I", len(b)) + b
+    return bytes(out)
+
+
+def _read_container(magic, b):
+    if len(b) < 12 or b[:4] != magic:
+        raise ValueError("the input doesn't start with %r" % magic.decode())
+    (head_len,) = struct.unpack_from("<I", b, 4)
+    header = json.loads(b[8:8 + head_len].decode("utf-8"))
+    at = 8 + head_len
+    (count,) = struct.unpack_from("<I", b, at)
+    at += 4
+    blobs = []
+    for _ in range(count):
+        (n,) = struct.unpack_from("<I", b, at)
+        blobs.append(b[at + 4:at + 4 + n])
+        at += 4 + n
+    return header, blobs
 
 
 class Params(dict):
@@ -259,6 +319,21 @@ def gcode(fn):
 def json_run(fn):
     """A layer plugin: fn(layer as JSON, params) gives the changed layer."""
     _handlers["run"] = lambda data, p: fn(json.loads(data.decode("utf-8")), p)
+    return fn
+
+
+def _support_answer(answer):
+    return (answer or Supports()).to_bytes()
+
+
+def support(fn):
+    """A support plugin: fn(mesh, job, params) gives the Supports for one model, or None for
+    none. The mesh is the model where it prints, in mm; `job` holds the print's layer tops
+    (`levels`), layer heights, nozzle, line width, gaps, the bed and the model's name."""
+    def handle(data, p):
+        job, blobs = _read_container(b"HSS1", data)
+        return _support_answer(fn(Mesh.from_bytes(blobs[0]), job, p))
+    _handlers["run"] = handle
     return fn
 
 

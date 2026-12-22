@@ -124,9 +124,14 @@ pub fn follow(recipe: &[u8], layers: &[Vec<u8>]) -> Result<Vec<u8>, String> {
 /// The input of the file phase: `"HSF1"`, the header JSON, then the blobs, each with its
 /// length first (u32, little-endian).
 pub fn container(header: &Value, blobs: &[&[u8]]) -> Vec<u8> {
+    container_with(FILE_MAGIC, header, blobs)
+}
+
+/// The same form with another name first; support plugins use it too.
+pub fn container_with(magic: &[u8; 4], header: &Value, blobs: &[&[u8]]) -> Vec<u8> {
     let head = header.to_string();
     let mut out = Vec::with_capacity(12 + head.len() + blobs.iter().map(|b| b.len() + 4).sum::<usize>());
-    out.extend_from_slice(FILE_MAGIC);
+    out.extend_from_slice(magic);
     out.extend_from_slice(&(head.len() as u32).to_le_bytes());
     out.extend_from_slice(head.as_bytes());
     out.extend_from_slice(&(blobs.len() as u32).to_le_bytes());

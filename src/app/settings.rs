@@ -15,6 +15,8 @@ struct Rows {
     pending: Option<String>,
     /// How many filaments the print uses, for the flush table.
     filaments: usize,
+    /// The installed plugins that build supports for this printer, as id and name.
+    support_plugins: Vec<(String, String)>,
 }
 
 impl Rows {
@@ -149,6 +151,45 @@ impl Rows {
         }
     }
 
+    /// The support type row: the built-in types, then each installed support plugin by its
+    /// own name, which sets `support` to `Plugin` and `id` to the plugin.
+    fn pick_support(&mut self, ui: &mut egui::Ui, label: &str, tip: &str, v: &mut SupportKind, id: &mut String, base: (SupportKind, &str), adv: bool) {
+        if !self.visible(label, adv) {
+            return;
+        }
+        let mut reset = false;
+        let changed = *v != base.0 || (*v == SupportKind::Plugin && id != base.1);
+        let plugins = self.support_plugins.clone();
+        let shown = match *v {
+            SupportKind::Plugin => plugins.iter().find(|(i, _)| i == id).map(|(_, n)| n.clone()).unwrap_or_else(|| crate::i18n::tr("Plugin not installed").to_string()),
+            k => crate::i18n::tr(k.label()).to_string(),
+        };
+        // A long plugin name would push the row's label aside; the list shows it whole.
+        let shown = if shown.chars().count() > 22 { format!("{}…", shown.chars().take(21).collect::<String>().trim_end()) } else { shown };
+        let (mut kind, mut pick) = (*v, id.clone());
+        self.row(ui, label, tip, changed, &mut reset, |ui| {
+            egui::ComboBox::from_id_salt(label).selected_text(shown).width(128.0).show_ui(ui, |ui| {
+                for o in SupportKind::ALL {
+                    if ui.selectable_label(kind == o, crate::i18n::tr(o.label())).clicked() {
+                        kind = o;
+                    }
+                }
+                for (i, name) in &plugins {
+                    if ui.selectable_label(kind == SupportKind::Plugin && pick == *i, name.as_str()).clicked() {
+                        (kind, pick) = (SupportKind::Plugin, i.clone());
+                    }
+                }
+            });
+        });
+        *v = kind;
+        // The plugin stays named when another type is picked, so switching back is one click.
+        *id = pick;
+        if reset {
+            *v = base.0;
+            *id = base.1.to_string();
+        }
+    }
+
     /// The infill pattern row: [`pick`](Self::pick) with each pattern's picture beside its name,
     /// and the chosen one's in front of the list.
     fn pick_pattern(&mut self, ui: &mut egui::Ui, label: &str, v: &mut InfillPattern, base: InfillPattern, adv: bool) {
@@ -182,6 +223,11 @@ fn group(_ui: &mut egui::Ui, rows: &mut Rows, title: &str) {
 fn subheading(ui: &mut egui::Ui, text: &str) {
     ui.add_space(3.0);
     ui.label(RichText::new(crate::i18n::tr(text)).small().color(ui_faint()));
+}
+
+/// The installed plugins that build supports for this kind of printer, as id and name.
+fn support_plugins(set: &crate::plugins::PluginSet, resin: bool) -> Vec<(String, String)> {
+    set.plugins.iter().filter(|p| p.manifest.kind == crate::plugins::manifest::Kind::Support && p.manifest.printer.shows(resin)).map(|p| (p.id().to_string(), p.manifest.tr(&p.manifest.name).to_string())).collect()
 }
 
 /// The cards installed plugins add to the print settings for this kind of printer: those that
@@ -314,7 +360,10 @@ impl App {
         let mut tabs: Vec<&str> = if self.resin() { vec!["Layers", "Light", "Supports", "Hollow"] } else { vec!["Quality", "Strength", "Speed", "Support", "Other"] };
         let built_in = tabs.len();
         // Cards plugins add to the print settings get a tab of their own.
-        let (cards, dynamic_cards) = plugin_cards(&self.plugins, self.resin());
+        let (mut cards, dynamic_cards) = plugin_cards(&self.plugins, self.resin());
+        // A support plugin's cards go on the Support tab, and only while it is the support type.
+        let support_cards: Vec<_> = cards.iter().filter(|(p, _)| p.manifest.kind == crate::plugins::manifest::Kind::Support && !self.resin() && self.fdm_process.support == SupportKind::Plugin && p.id() == self.fdm_process.support_plugin).cloned().collect();
+        cards.retain(|(p, _)| p.manifest.kind != crate::plugins::manifest::Kind::Support);
         if !cards.is_empty() || dynamic_cards {
             tabs.push("Plugins");
         }
@@ -340,6 +389,7 @@ impl App {
             shown: 0,
             pending: None,
             filaments: self.filaments.len(),
+            support_plugins: support_plugins(&self.plugins, self.resin()),
         };
         let searching = !rows.filter.is_empty();
         if self.resin() {
@@ -354,6 +404,9 @@ impl App {
             for tab in 0..5 {
                 if searching || tab == self.settings_tab {
                     fdm_tab(ui, &mut rows, tab, &mut self.fdm_process, &base);
+                    if tab == 3 && !support_cards.is_empty() {
+                        plugin_tab(ui, &mut rows, &support_cards, &mut self.fdm_process.plugins, &base.plugins, true);
+                    }
                 }
             }
         }
@@ -374,7 +427,7 @@ impl App {
     /// A card of a plugin's params outside the print settings (beside the model or the result).
     /// The values are still the print's, as in the Plugins tab.
     pub(super) fn plugin_param_card(&mut self, ui: &mut egui::Ui, p: &std::sync::Arc<crate::plugins::Plugin>, card: &crate::plugins::manifest::Card, heading: bool) {
-        let mut rows = Rows { filter: String::new(), advanced: self.advanced, shown: 0, pending: None, filaments: self.filaments.len() };
+        let mut rows = Rows { filter: String::new(), advanced: self.advanced, shown: 0, pending: None, filaments: self.filaments.len(), support_plugins: Vec::new() };
         let (uses, base) = if self.resin() { (&mut self.resin_process.plugins, &self.resin_process_base.plugins) } else { (&mut self.fdm_process.plugins, &self.fdm_process_base.plugins) };
         plugin_tab(ui, &mut rows, &[(std::sync::Arc::clone(p), card.clone())], uses, base, heading);
     }
@@ -1062,21 +1115,30 @@ fn fdm_tab(ui: &mut egui::Ui, r: &mut Rows, tab: usize, p: &mut FdmProcess, b: &
         }
         3 => {
             group(ui, r, "SUPPORTS");
-            r.pick(ui, "Support type", "Tree supports use less plastic and are easier to remove.", &mut p.support, b.support, &SupportKind::ALL, SupportKind::label, false);
-            r.pick(ui, "Support style", "Snug supports follow the outline of what they hold up; grid supports fill a rectangle around it.", &mut p.support_style, b.support_style, &SupportStyle::ALL, SupportStyle::label, true);
-            r.num(ui, "Support from angle", "Surfaces shallower than this get supports.", &mut p.support_angle, b.support_angle, 5.0..=85.0, "°", 0, false);
+            r.pick_support(ui, "Support type", "Tree supports use less plastic and are easier to remove. Installed support plugins add types of their own.", &mut p.support, &mut p.support_plugin, (b.support, &b.support_plugin), false);
+            // A support plugin decides where supports go and how they are shaped; the gaps and
+            // how support and interface are filled still count.
+            let own_rules = p.support != SupportKind::Plugin || !r.filter.is_empty();
+            if own_rules {
+                r.pick(ui, "Support style", "Snug supports follow the outline of what they hold up; grid supports fill a rectangle around it.", &mut p.support_style, b.support_style, &SupportStyle::ALL, SupportStyle::label, true);
+                r.num(ui, "Support from angle", "Surfaces shallower than this get supports.", &mut p.support_angle, b.support_angle, 5.0..=85.0, "°", 0, false);
+            }
             r.flag(ui, "Only from the plate", "Never build supports on top of the model.", &mut p.support_plate_only, b.support_plate_only, false);
             r.int(ui, "Top gap", "Empty layers between support and model, for easy removal. Support that stands on the model keeps the same gap below it.", &mut p.support_z_gap, b.support_z_gap, 0..=5, true);
             r.num(ui, "Side gap", "", &mut p.support_xy_gap, b.support_xy_gap, 0.0..=5.0, "mm", 2, true);
             r.num(ui, "Support spacing", "", &mut p.support_spacing, b.support_spacing, 0.5..=20.0, "mm", 1, true);
-            r.int(ui, "Interface layers", "Dense layers just under the model.", &mut p.support_interface_layers, b.support_interface_layers, 0..=10, true);
+            if own_rules {
+                r.int(ui, "Interface layers", "Dense layers just under the model.", &mut p.support_interface_layers, b.support_interface_layers, 0..=10, true);
+            }
             r.num(ui, "Interface spacing", "", &mut p.support_interface_spacing, b.support_interface_spacing, 0.1..=5.0, "mm", 2, true);
             r.pick(ui, "Interface pattern", "Lines cross the layer below; grid lays both ways on every layer; concentric follows the outline; interlaced turns a right angle every layer.", &mut p.support_interface_pattern, b.support_interface_pattern, &crate::profiles::InterfacePattern::ALL, crate::profiles::InterfacePattern::label, true);
             r.flag(ui, "Iron the support top", "Irons the top of the support, so the underside of the model comes out smoother.", &mut p.support_ironing, b.support_ironing, true);
             r.pick(ui, "Support base pattern", "Lines, honeycomb, or lightning, which keeps only what the interface above needs and thins out toward the plate.", &mut p.support_base, b.support_base, &crate::profiles::SupportBase::ALL, crate::profiles::SupportBase::label, true);
             r.num(ui, "Support layer height", "Print the support body in thicker layers than the model, to save time: a whole number of the model's layers, no taller than the nozzle is wide. 0 keeps the model's layers.", &mut p.support_layer_height, b.support_layer_height, 0.0..=1.0, "mm", 2, true);
-            r.num(ui, "Tree branch angle", "", &mut p.tree_branch_angle, b.tree_branch_angle, 10.0..=70.0, "°", 0, true);
-            r.num(ui, "Tree tip radius", "", &mut p.tree_tip_radius, b.tree_tip_radius, 0.2..=5.0, "mm", 2, true);
+            if own_rules {
+                r.num(ui, "Tree branch angle", "", &mut p.tree_branch_angle, b.tree_branch_angle, 10.0..=70.0, "°", 0, true);
+                r.num(ui, "Tree tip radius", "", &mut p.tree_tip_radius, b.tree_tip_radius, 0.2..=5.0, "mm", 2, true);
+            }
             if p.support == SupportKind::Organic || !r.filter.is_empty() {
                 r.num(ui, "Organic branch angle", "How far a branch may lean from upright to go round the model.", &mut p.organic_angle, b.organic_angle, 5.0..=75.0, "°", 0, true);
                 r.num(ui, "Organic branch diameter", "How thick a single branch grows on its way down. Where branches join, the trunk carries the thickness of all of them.", &mut p.organic_diameter, b.organic_diameter, 1.0..=10.0, "mm", 1, true);

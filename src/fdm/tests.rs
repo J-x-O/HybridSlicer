@@ -752,6 +752,87 @@ fn tools_of(r: &FdmResult, f: Feature) -> Vec<u32> {
     t
 }
 
+/// A support plugin that answers with the same pieces for any model: a support block beside
+/// it with an interface slab on top, and a block printed like the model against its side.
+fn block_support_plugin() -> crate::plugins::Step {
+    use crate::plugins::{hooks, testing, Plugin};
+    let at = |m: Mesh, x: f32, y: f32, z: f32| m.transformed(&Mat4::from_translation(Vec3::new(x, y, z)));
+    let mut all = at(make_box(Vec3::new(8.0, 8.0, 8.0)), 120.0, 86.0, 0.0);
+    let mut roles = vec![1u8; all.t.len()];
+    for (m, role) in [(at(make_box(Vec3::new(8.0, 8.0, 1.0)), 120.0, 86.0, 8.0), 2u8), (at(make_box(Vec3::new(6.0, 4.0, 6.0)), 60.0, 88.0, 0.0), 0u8)] {
+        roles.extend(std::iter::repeat_n(role, m.t.len()));
+        all.append(&m);
+    }
+    let answer = hooks::export::container_with(hooks::support::ANSWER_MAGIC, &serde_json::json!({"warnings": ["Looks fine."]}), &[&hooks::mesh::encode(&all), &roles]);
+    let wasm = testing::module(&testing::manifest("org.test.blocks", "support", r#", "printer": "fdm""#), &testing::answering(&answer));
+    let plugin = Plugin::from_bytes(&wasm, std::path::PathBuf::new()).unwrap();
+    crate::plugins::Step { plugin: std::sync::Arc::new(plugin), params: serde_json::Map::new() }
+}
+
+/// A support plugin's pieces print where it put them: support with the support filament,
+/// the interface on top, and a part piece as more of the model. Without the plugin, the
+/// support type "plugin" prints exactly like no supports.
+#[test]
+fn a_support_plugin_adds_its_pieces_to_the_print() {
+    let mut j = two_nozzle_job();
+    j.objects.push(JobObject { name: "cube".into(), mesh: centered(make_box(Vec3::new(20.0, 20.0, 10.0))), extruder: 0, support_extruder: Some(1), flow: 1.0, ..Default::default() });
+    j.process.support = SupportKind::None;
+    let none = slice(&j, &Progress::default()).unwrap();
+    j.process.support = SupportKind::Plugin;
+    let left_out = slice(&j, &Progress::default()).unwrap();
+    assert_eq!(none.gcode, left_out.gcode);
+
+    let r = slice_with(&j, &[block_support_plugin()], &Progress::default()).unwrap();
+    assert!(r.warnings.iter().any(|w| w == "cube: Looks fine."), "{:?}", r.warnings);
+    let of = |f: Feature| r.segs.iter().filter(move |s| s.feature == f as u32);
+    // The support block stands at x 120..128 up to 8 mm, the interface slab on top of it.
+    assert!(of(Feature::Support).count() > 20);
+    assert!(of(Feature::Support).all(|s| (119.0..129.0).contains(&s.a[0]) && s.a[2] <= 8.1), "support out of its block");
+    assert!(of(Feature::SupportInterface).count() > 5);
+    assert!(of(Feature::SupportInterface).all(|s| (119.0..129.0).contains(&s.a[0]) && s.a[2] > 7.9 && s.a[2] <= 9.1));
+    assert_eq!(tools_of(&r, Feature::Support), vec![1]);
+    // The part piece at x 60..66 joins the cube (x 80..100) only by printing, as a wall of
+    // its own; without it no wall reaches left of 80.
+    let left = |r: &FdmResult| r.segs.iter().filter(|s| s.feature == Feature::OuterWall as u32 && s.a[0] < 70.0).count();
+    assert_eq!(left(&none), 0);
+    assert!(left(&r) > 10);
+    assert!(r.segs.iter().filter(|s| s.feature == Feature::OuterWall as u32 && s.a[0] < 70.0).all(|s| s.a[2] <= 6.1 && s.tool == 0));
+}
+
+/// The Pillar supports example, a support plugin in Python, holds up the top of a table: the
+/// pillars print as support with an interface on top, and none stands where nothing hangs.
+#[test]
+fn the_python_pillar_example_holds_up_a_table() {
+    if crate::plugins::process::python_version().is_err() {
+        eprintln!("no Python here; skipped");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("hs-pillars-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("plugins/examples/pillars");
+    for f in ["manifest.json", "main.py"] {
+        std::fs::copy(example.join(f), dir.join(f)).unwrap();
+    }
+    std::fs::write(dir.join("hybridslicer_plugin.py"), include_str!("../../plugins/sdk-python/hybridslicer_plugin.py")).unwrap();
+    let plugin = std::sync::Arc::new(crate::plugins::Plugin::from_folder(&dir).unwrap());
+    let params = plugin.manifest.resolve(&serde_json::Map::new()).unwrap();
+    let step = crate::plugins::Step { plugin, params };
+    let mut p = FdmProcess::default();
+    p.support = SupportKind::Plugin;
+    p.support_plugin = step.plugin.id().to_string();
+    let j = job(centered(table()), p);
+    let r = slice_with(&j, std::slice::from_ref(&step), &Progress::default()).unwrap();
+    crate::plugins::process::stop(&step.plugin.hash);
+    let _ = std::fs::remove_dir_all(&dir);
+    let of = |f: Feature| r.segs.iter().filter(move |s| s.feature == f as u32);
+    // The top spans x and y 90..130 at 12..15 mm; the leg stands at 105..115.
+    assert!(of(Feature::Support).count() > 50, "{:?}", r.warnings);
+    assert!(of(Feature::Support).all(|s| s.a[2] < 12.0 && (89.0..131.0).contains(&s.a[0]) && (89.0..131.0).contains(&s.a[1])));
+    assert!(of(Feature::Support).all(|s| !((105.5..114.5).contains(&s.a[0]) && (105.5..114.5).contains(&s.a[1]))), "a pillar inside the leg");
+    assert!(of(Feature::SupportInterface).any(|s| s.a[2] > 11.0 && s.a[2] < 12.0));
+}
+
 #[test]
 fn walls_skins_and_infill_each_take_their_own_filament() {
     let mut j = two_nozzle_job();

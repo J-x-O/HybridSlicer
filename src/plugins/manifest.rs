@@ -31,6 +31,8 @@ pub enum Kind {
     Exporter,
     /// Only adds cards, menu items or toolbar buttons.
     Ui,
+    /// Builds the supports of each model: a support type of its own in the Supports list.
+    Support,
 }
 
 impl Kind {
@@ -43,6 +45,7 @@ impl Kind {
             Kind::MeshTool => "Model tool",
             Kind::Exporter => "File format",
             Kind::Ui => "Window extension",
+            Kind::Support => "Support type",
         }
     }
 
@@ -415,7 +418,7 @@ pub struct Manifest {
     /// File name endings an exporter writes, without the dot.
     #[serde(default)]
     pub extensions: Vec<String>,
-    /// For an exporter: which printer's print it writes, `fdm` or `resin`.
+    /// For an exporter: which printer's print it writes, `fdm` or `resin`. For a support plugin: `fdm`.
     #[serde(default)]
     pub printer: Printer,
     /// How its code runs. Left out: a WebAssembly module in the sandbox.
@@ -536,6 +539,9 @@ impl Manifest {
             if t == 0 || t > MAX_TIME {
                 return Err(format!("The plugin asks for {t} seconds; it may ask for 1 to {MAX_TIME}."));
             }
+        }
+        if self.kind == Kind::Support && self.printer != Printer::Fdm {
+            return Err("A support plugin builds supports for filament prints, so it needs \"printer\": \"fdm\".".into());
         }
         if self.kind == Kind::Exporter {
             if self.extensions.is_empty() {
@@ -664,7 +670,7 @@ mod tests {
         let schema: Value = serde_json::from_str(include_str!("../../docs/plugin-manifest.schema.json")).unwrap();
         let list = |v: &Value| -> Vec<String> { v.as_array().unwrap().iter().map(|s| s.as_str().unwrap().to_owned()).collect() };
         let props = &schema["properties"];
-        let kinds = [Kind::Gcode, Kind::FdmLayers, Kind::ResinLayers, Kind::Generator, Kind::MeshTool, Kind::Exporter, Kind::Ui];
+        let kinds = [Kind::Gcode, Kind::FdmLayers, Kind::ResinLayers, Kind::Generator, Kind::MeshTool, Kind::Exporter, Kind::Ui, Kind::Support];
         let names: Vec<String> = kinds.iter().map(|k| serde_json::to_value(k).unwrap().as_str().unwrap().to_owned()).collect();
         assert_eq!(list(&props["kind"]["enum"]), names);
         assert_eq!(list(&props["permissions"]["items"]["enum"]), PERMISSIONS);
@@ -773,6 +779,15 @@ mod tests {
         assert!(!version_fits(">=0.30, <0.40", "0.40.0").unwrap());
         assert!(version_fits("0.33", "0.33.0").unwrap());
         assert!(version_fits("x", "0.33.0").is_err());
+    }
+
+    #[test]
+    fn support_plugins_are_for_filament_prints() {
+        let m = |printer: &str| Manifest::parse(format!(r#"{{"id": "a.b", "name": "A", "version": "1", "kind": "support"{printer}}}"#).as_bytes());
+        assert_eq!(m(r#", "printer": "fdm""#).unwrap().kind, Kind::Support);
+        for wrong in ["", r#", "printer": "resin""#, r#", "printer": "both""#] {
+            assert!(m(wrong).unwrap_err().contains("\"printer\": \"fdm\""), "{wrong}");
+        }
     }
 
     #[test]

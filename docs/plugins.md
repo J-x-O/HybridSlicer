@@ -23,6 +23,7 @@ values checked by the host, cards the host draws). This page is HybridSlicer's o
 | `mesh-tool` | Changes the selected model | **works** |
 | `exporter` | Writes the print in a file format of its own | **works** |
 | `ui` | Only adds cards, menu items or toolbar buttons | **works** |
+| `support` | Builds the supports of a filament print, as a support type of its own | **works** |
 
 Cards, menu items, toolbar buttons and commands **work** for every kind: cards drawn from a
 plugin's values (`params`), cards the plugin fills itself (`dynamic`), and the events and
@@ -171,7 +172,7 @@ that `id` (answer with `error`). When its standard input closes, HybridSlicer ha
 
 - **Python:** copy `plugins/template-python/` and `plugins/sdk-python/hybridslicer_plugin.py`
   (one file, put next to `main.py`; nothing to install). Decorate the work with `@hs.gcode`,
-  `@hs.json_run`, `@hs.generator`, `@hs.mesh_tool` or `@hs.run`, and events with `@hs.event`;
+  `@hs.json_run`, `@hs.generator`, `@hs.mesh_tool`, `@hs.support` or `@hs.run`, and events with `@hs.event`;
   `hs.progress`, `hs.log`, `hs.cancelled()` and `hs.settings_*` talk to the host. Its
   `build.sh` packs the `.hsplugin`.
 - **Rust:** the same SDK and source as for WebAssembly. The macros also write `hs_main` for
@@ -271,7 +272,7 @@ ones a schema can't make, such as a card naming a param the manifest doesn't lis
 | `permissions` | What it may do beyond its own work: `progress`, `settings`, `commands`, `ui.card`, `ui.menu`, `ui.toolbar`. |
 | `commandAllowlist` | The app commands it may run (needs `commands`): `setting.set`, `plugin.params.set`, `object.add`, `object.select`, `plate.arrange`, `slice.start`, `toast`, `ui.open`. |
 | `extensions` | For `exporter`: the file name endings it writes, without the dot (letters and digits). |
-| `printer` | For `exporter`: `fdm` or `resin`, the print it writes. |
+| `printer` | For `exporter`: `fdm` or `resin`, the print it writes. For `support`: `fdm`. |
 | `translations` | Its own text in `de`, `fr` and `es`, keyed by the English text. |
 
 ### Params
@@ -557,6 +558,61 @@ In the window, resin formats are in the list under SAVE IT, after the built-in o
 command line, `--export file.<ending>` uses an installed plugin (or the one given to
 `--plugin-run`) when its `extensions` hold that ending:
 `hybridslicer --resin --plugin-run png_stack.wasm model.stl --export print.tar`.
+
+## Kind `support`
+
+A support type of its own: the plugin builds the supports of each model, and HybridSlicer
+prints them. Installed, it shows in **Support type** (the Support tab) under its name; picking
+it sets `support` to `Plugin` and `support_plugin` to its id in the print settings. Its
+cards with `"where": "settings"` show on the Support tab while it is picked, and its values
+are kept with the print like any plugin's. A support plugin needs `"printer": "fdm"`: resin
+prints place their supports differently and don't take support plugins yet.
+
+It is called once per model, before the layers are planned. `input` is:
+
+```text
+"HSS1", u32 header length, the header JSON, u32 count (1),
+then the model: u32 length, then the model as HSM1          (all little-endian)
+```
+
+The model is where it prints, in mm on the plate, Z up, standing on Z 0. The header holds
+`object` (`index`, `name`, `triangles`), `printer` (`"fdm"`), `bed` (`[x, y, height]`),
+`levels` (the top of every layer of the print, from the first up, so supports can follow
+them), `layer_height`, `first_layer_height`, `nozzle` (of the support's tool), `line_width`,
+`plate_only`, `xy_gap` (mm) and `z_gap_layers` (the print's support settings, for a plugin
+that wants to follow them) and `data` (`null` for now). `_context` is `{"kind": "support"}`.
+
+The answer is:
+
+```text
+"HSO1", u32 header length, the header JSON, u32 count (0 or 2), then each part with its
+u32 length first: the supports as HSM1, and one role byte per support triangle
+```
+
+No parts means no supports for this model. Each triangle's role says how its piece prints:
+
+| Role | Prints | For |
+|---|---|---|
+| 0, part | Like the model, with walls and infill, joined to it where they touch | fins, ribs, anything meant to stay fused to the part until cut off |
+| 1, support | With the support pattern at the support spacing, in the support filament | towers, pillars, blocks |
+| 2, interface | Dense, with the interface pattern and filament | the layers just under the model |
+
+Support and interface pieces are cut away where the model is, and interface wins where the
+two overlap. A support piece only a line or two wide gets few lines or none, since it is
+filled with the support pattern; make thin pieces part pieces. Pieces of each role are cut
+into layers like a model, so each must be closed. The header may hold `warnings`, a list of
+up to 50 texts shown under WORTH CHECKING with the model's name in front; other keys are
+ignored, so later versions can add to it.
+
+The last 16 answers are kept for the session, by the plugin file, its values and the whole
+input, so slicing again after changing something else doesn't run the plugin again. Built-in
+supports are off while a plugin builds them; painted support enforcers still get built-in
+supports. The SDKs build both forms: `@hs.support` in Python (`fn(mesh, job, params)` returning
+`hs.Supports()` with `.add(mesh, hs.SUPPORT)` and `.warn(text)`), and `support_plugin!` in
+Rust (`fn(Mesh, &SupportJob, &Params) -> Result<Supports, String>`).
+`plugins/examples/pillars` is a small one in Python: square pillars under every overhang.
+`--plugin-run` with a support plugin picks it as the support type:
+`hybridslicer --plugin-run pillars.hsplugin model.stl --export out.gcode`.
 
 ## Writing a plugin in Rust
 
