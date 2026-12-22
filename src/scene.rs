@@ -151,6 +151,8 @@ pub struct PlateObject {
     pub cavity_id: u64,
     pub cavity_scale: Vec3,
     pub holes: Vec<DrainHole>,
+    /// What plugins keep on this model, by plugin id (`object.data.set`).
+    pub plugin_data: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 impl PlateObject {
@@ -195,6 +197,7 @@ impl PlateObject {
             cavity_id: 0,
             cavity_scale: Vec3::ONE,
             holes: Vec::new(),
+            plugin_data: Default::default(),
         }
     }
 

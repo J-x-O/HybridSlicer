@@ -60,6 +60,9 @@ struct SavedObject {
     /// Name of the file holding support, seam and fuzzy skin marks, if any.
     #[serde(default)]
     marks_file: Option<String>,
+    /// What plugins keep on the model, by plugin id.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    plugin_data: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -144,6 +147,7 @@ fn write_project(file: &mut std::fs::File, plates: &[Plate], s: &ProjectSettings
                 paint_file,
                 paint_depth: Some(o.paint_depth),
                 marks_file,
+                plugin_data: o.plugin_data.clone(),
             });
         }
         saved.push(list);
@@ -227,6 +231,7 @@ pub fn load(path: &Path) -> Result<(Vec<Plate>, ProjectSettings), String> {
             o.visible = s.visible;
             o.support_points = s.support_points;
             o.holes = s.holes;
+            o.plugin_data = s.plugin_data;
             if let Some(d) = s.paint_depth.filter(|d| *d > 0.0) {
                 o.paint_depth = d;
             }
@@ -385,6 +390,7 @@ mod tests {
         o.infill = Some(33.0);
         o.brim = Some(0.0);
         o.holes.push(DrainHole { pos: [1.0, 2.0, 3.0], normal: [0.0, 0.0, -1.0], diameter: 3.0, ..Default::default() });
+        o.plugin_data.insert("org.test.fins".into(), serde_json::json!({"drawn": [[1, 2, 3]]}));
         let mut plate = Plate::default();
         plate.layer_actions.push(crate::fdm::LayerAction { z: 4.2, kind: crate::fdm::LayerActionKind::Pause });
         plate.layer_actions.push(crate::fdm::LayerAction { z: 6.0, kind: crate::fdm::LayerActionKind::Gcode("M117 hi".into()) });
@@ -422,6 +428,7 @@ mod tests {
             crate::fdm::LayerAction { z: 6.0, kind: crate::fdm::LayerActionKind::Gcode("M117 hi".into()) },
         ]);
         assert_eq!(back.holes.len(), 1);
+        assert_eq!(back.plugin_data["org.test.fins"]["drawn"][0][2], 3);
         assert_eq!(back.mesh.t.len(), tris_before);
         let painted_after = back.paint.as_ref().map(|p| p.iter().filter(|v| **v == 2).count()).unwrap_or(0);
         assert_eq!(painted_after, painted_before, "paint should come back");

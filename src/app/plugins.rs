@@ -9,7 +9,8 @@ use super::{App, ToastKind};
 use crate::i18n;
 use crate::plugins::commands::{self, Command, Tone};
 use crate::plugins::items::{self, Item as CardItem};
-use crate::plugins::manifest::{Card, Kind, Place, ToolbarButton};
+use crate::plugins::manifest::{Card, Kind, Place, PlateTool, ToolbarButton};
+use crate::plugins::overlay::{self, Overlay};
 use crate::plugins::{Plugin, PluginSet};
 use craft_dialogs::FileDialog;
 use craft_menu::{CommandRef, Item, Node};
@@ -363,8 +364,9 @@ impl App {
         }
     }
 
-    /// What a plugin is told about the window with each event.
-    fn plugin_context(&self) -> Value {
+    /// What a plugin is told about the window with each event; each selected model comes with
+    /// the data `plugin` keeps on it.
+    fn plugin_context(&self, plugin: Option<&str>) -> Value {
         let objects = &self.plate().objects;
         let round = |x: f32| (x as f64 * 1000.0).round() / 1000.0;
         let selection: Vec<Value> = objects
@@ -372,7 +374,7 @@ impl App {
             .filter(|o| self.selection.contains(&o.id))
             .map(|o| {
                 let (a, b) = o.world_bounds();
-                json!({"id": o.id, "name": o.name, "size": [round(b.x - a.x), round(b.y - a.y), round(b.z - a.z)]})
+                json!({"id": o.id, "name": o.name, "size": [round(b.x - a.x), round(b.y - a.y), round(b.z - a.z)], "data": plugin.and_then(|id| o.plugin_data.get(id)).cloned().unwrap_or(Value::Null)})
             })
             .collect();
         let sliced = if self.resin() { self.resin_result.is_some() } else { self.fdm_result.is_some() };
@@ -390,7 +392,7 @@ impl App {
         let (values, state) = key.as_ref().and_then(|k| self.plugin_cards.get(k)).map(|s| (s.values.clone(), s.state.clone())).unwrap_or_default();
         let given = self.plugin_uses().get(p.id()).map(|u| u.params.clone()).unwrap_or_default();
         let params = p.manifest.resolve(&given).unwrap_or_else(|_| p.manifest.resolve(&Map::new()).unwrap_or_default());
-        let event = json!({"type": kind, "card": card, "target": target, "value": value, "values": values, "state": state, "params": params, "context": self.plugin_context()});
+        let event = json!({"type": kind, "card": card, "target": target, "value": value, "values": values, "state": state, "params": params, "context": self.plugin_context(Some(p.id()))});
         match p.event(&event, &Default::default()) {
             Ok(answer) => self.plugin_answer(ctx, p, key, &answer, kind != "selection"),
             Err(e) => match key {
@@ -427,6 +429,27 @@ impl App {
                 if let Some(m) = message.filter(|m| !m.is_empty()) {
                     self.toast(ctx, ToastKind::Info, m);
                 }
+            }
+        }
+        if let Some(v) = answer.get("overlay") {
+            match v {
+                Value::Null => {
+                    self.plugin_shapes.entry(p.id().to_owned()).or_default().set_overlay(Overlay::default());
+                }
+                v => match overlay::parse(v) {
+                    Ok(o) => self.plugin_shapes.entry(p.id().to_owned()).or_default().set_overlay(o),
+                    Err(e) => self.toast(ctx, ToastKind::Bad, format!("{name}: {e}")),
+                },
+            }
+        }
+        if let Some(v) = answer.get("highlight") {
+            let list = if v.is_null() { Ok(Vec::new()) } else { overlay::parse_highlight(v) };
+            match list {
+                Ok(list) => {
+                    let meshes = self.highlight_meshes(&list);
+                    self.plugin_shapes.entry(p.id().to_owned()).or_default().highlights = meshes;
+                }
+                Err(e) => self.toast(ctx, ToastKind::Bad, format!("{name}: {e}")),
             }
         }
         let Some(list) = answer.get("commands") else { return };
@@ -484,6 +507,21 @@ impl App {
                 Command::ObjectSelect(ids) => {
                     let ids: Vec<u64> = ids.into_iter().filter(|id| self.plate().objects.iter().any(|o| o.id == *id)).collect();
                     self.selection = ids;
+                }
+                Command::ObjectData { id, data } => {
+                    if let Some(o) = self.plate_mut().objects.iter_mut().find(|o| o.id == id) {
+                        match data {
+                            Some(d) => o.plugin_data.insert(p.id().to_owned(), d),
+                            None => o.plugin_data.remove(p.id()),
+                        };
+                    }
+                }
+                Command::ObjectRotate { id, quat } => {
+                    let floor = self.plate().objects.iter().find(|o| o.id == id).map(|o| self.floor_for(o));
+                    if let (Some(floor), Some(o)) = (floor, self.plate_mut().objects.iter_mut().find(|o| o.id == id)) {
+                        o.rot = (quat * o.rot).normalize();
+                        o.drop_to_plate(floor);
+                    }
                 }
                 Command::PlateArrange => self.arrange_now(ctx),
                 Command::SliceStart => slice = true,
@@ -629,19 +667,95 @@ impl App {
 
     /// Draws one plugin toolbar button and runs it when clicked.
     pub(super) fn plugin_tool_button(&mut self, ui: &mut egui::Ui, p: &Arc<Plugin>, b: &ToolbarButton) {
+        if self.plugin_icon_button(ui, p, &b.icon, &b.tip, false) {
+            let ctx = ui.ctx().clone();
+            self.plugin_click(&ctx, p, &b.id);
+        }
+    }
+
+    /// The plate tools plugins add, among the model tools.
+    pub(super) fn plugin_plate_tools(&self) -> Vec<(Arc<Plugin>, PlateTool)> {
+        let resin = self.resin();
+        self.plugins.plugins.iter().filter(|p| p.manifest.printer.shows(resin) || p.manifest.kind != Kind::Support).flat_map(|p| p.manifest.contributes.tools.iter().map(move |t| (Arc::clone(p), t.clone()))).collect()
+    }
+
+    /// Draws a plugin's plate tool; a click turns it on, or off when it is on.
+    pub(super) fn plugin_plate_tool_button(&mut self, ui: &mut egui::Ui, p: &Arc<Plugin>, t: &PlateTool) {
+        let on = self.tool == super::Tool::Plugin && self.plugin_tool.as_ref().is_some_and(|(q, u)| q.id() == p.id() && u.id == t.id);
+        if self.plugin_icon_button(ui, p, &t.icon, &t.tip, on) {
+            if on {
+                self.tool = super::Tool::Move;
+            } else {
+                let ctx = ui.ctx().clone();
+                self.use_plugin_tool(&ctx, Arc::clone(p), t.clone());
+            }
+        }
+    }
+
+    /// Turns a plugin's plate tool on; the one before hears that it is off.
+    pub fn use_plugin_tool(&mut self, ctx: &egui::Context, p: Arc<Plugin>, t: PlateTool) {
+        // Tell the tool that was on, if any, that it is left, before this one takes over.
+        if let Some((old, t)) = self.plugin_tool.take() {
+            self.plugin_event(ctx, &old, None, "tool", &t.id, Value::Bool(false));
+        }
+        self.plugin_drag = None;
+        self.tool = super::Tool::Plugin;
+        let id = t.id.clone();
+        self.plugin_tool = Some((Arc::clone(&p), t));
+        self.plugin_event(ctx, &p, None, "tool", &id, Value::Bool(true));
+    }
+
+    /// Notices that the plugin tool was left (another tool, Escape, a new mode) and tells it.
+    pub(super) fn follow_plugin_tool(&mut self, ctx: &egui::Context) {
+        if self.tool == super::Tool::Plugin && self.plugin_tool.is_some() {
+            return;
+        }
+        if self.tool == super::Tool::Plugin {
+            self.tool = super::Tool::Move;
+        }
+        self.plugin_drag = None;
+        if let Some((p, t)) = self.plugin_tool.take() {
+            self.plugin_event(ctx, &p, None, "tool", &t.id, Value::Bool(false));
+        }
+    }
+
+    /// Sends what is under the pointer to the plugin tool that is on: a `pick` for a click, a
+    /// `drag` with its `phase` (start, move, end) while the primary button is held.
+    pub(super) fn plugin_tool_event(&mut self, ctx: &egui::Context, kind: &str, phase: Option<&str>, hit: Option<(u64, glam::Vec3, glam::Vec3, usize)>, ray: (glam::Vec3, glam::Vec3), modifiers: egui::Modifiers) {
+        let Some((p, t)) = self.plugin_tool.clone() else { return };
+        let r = |v: glam::Vec3| [(v.x as f64 * 1e4).round() / 1e4, (v.y as f64 * 1e4).round() / 1e4, (v.z as f64 * 1e4).round() / 1e4];
+        // Off the models, where the ray meets the plate.
+        let on_plate = (ray.1.z.abs() > 1e-6).then(|| ray.0 + ray.1 * (-ray.0.z / ray.1.z)).filter(|_| -ray.0.z / ray.1.z > 0.0);
+        let mut value = match hit {
+            Some((id, at, n, face)) => json!({"object": id, "point": r(at), "normal": r(n), "face": face}),
+            None => json!({"object": null, "point": on_plate.map(r), "normal": null, "face": null}),
+        };
+        value["ray"] = json!({"from": r(ray.0), "dir": r(ray.1)});
+        value["button"] = json!("primary");
+        value["modifiers"] = json!({"shift": modifiers.shift, "ctrl": modifiers.command, "alt": modifiers.alt});
+        if let Some(ph) = phase {
+            value["phase"] = json!(ph);
+        }
+        self.plugin_event(ctx, &p, None, kind, &t.id, value);
+    }
+
+    /// Draws a plugin's icon button, one of the app's icons or its own SVG drawing.
+    fn plugin_icon_button(&mut self, ui: &mut egui::Ui, p: &Arc<Plugin>, icon: &str, tip: &str, active: bool) -> bool {
         let accent = self.accent();
-        let tip = if b.tip.is_empty() { p.manifest.name.clone() } else { p.manifest.tr(&b.tip).to_string() };
-        let clicked = match named_icon(&b.icon) {
-            Some(icon) => icon_button(ui, icon, false, accent, &tip).clicked(),
+        let tip = if tip.is_empty() { p.manifest.name.clone() } else { p.manifest.tr(tip).to_string() };
+        match named_icon(icon) {
+            Some(icon) => icon_button(ui, icon, active, accent, &tip).clicked(),
             None => {
-                let outline = self.plugin_icons.entry(b.icon.clone()).or_insert_with(|| svg_outline(&b.icon)).clone();
+                let outline = self.plugin_icons.entry(icon.to_owned()).or_insert_with(|| svg_outline(icon)).clone();
                 let (rect, resp) = ui.allocate_exact_size(Vec2::splat(30.0), egui::Sense::click());
                 let resp = resp.on_hover_text(&tip);
                 let painter = ui.painter();
-                if resp.hovered() {
+                if active {
+                    painter.rect_filled(rect, 5.0, accent.gamma_multiply(0.28));
+                } else if resp.hovered() {
                     painter.rect_filled(rect, 5.0, Color32::from_rgb(52, 58, 70));
                 }
-                let color = if resp.hovered() { Color32::WHITE } else { CANVAS_DIM };
+                let color = if resp.hovered() || active { Color32::WHITE } else { CANVAS_DIM };
                 let inner = rect.shrink(7.0);
                 match outline {
                     Some(loops) => {
@@ -654,12 +768,299 @@ impl App {
                 }
                 resp.clicked()
             }
-        };
-        if clicked {
-            let ctx = ui.ctx().clone();
-            self.plugin_click(&ctx, p, &b.id);
         }
     }
+
+    /// Meshes of the highlighted faces, each raised a little off its model so it shows on top.
+    /// Faces a model doesn't have are left out.
+    fn highlight_meshes(&self, list: &[overlay::Highlight]) -> Vec<HighlightMesh> {
+        let mut out = Vec::new();
+        for h in list {
+            let Some(o) = self.plate().objects.iter().find(|o| o.id == h.object) else { continue };
+            let mut m = crate::mesh::Mesh::default();
+            for &f in h.faces.iter().filter(|&&f| (f as usize) < o.mesh.t.len()) {
+                let t = o.mesh.t[f as usize];
+                let (a, b, c) = (o.mesh.v[t[0] as usize], o.mesh.v[t[1] as usize], o.mesh.v[t[2] as usize]);
+                let lift = (b - a).cross(c - a).normalize_or_zero() * 0.03;
+                let k = m.v.len() as u32;
+                m.v.extend([a + lift, b + lift, c + lift]);
+                m.t.push([k, k + 1, k + 2]);
+            }
+            if !m.t.is_empty() {
+                let c = h.tone.rgba();
+                out.push(HighlightMesh { object: o.id, mesh_of: o.mesh_id, id: crate::scene::next_id(), mesh: Arc::new(m), color: [c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0, 1.0] });
+            }
+        }
+        out
+    }
+
+    /// What plugins draw that has depth: their meshes and highlighted faces, and their lines and
+    /// arrows, into the plate's draw list.
+    pub(super) fn plugin_draw(&self, objects: &mut Vec<crate::render::DrawObject>, lines: &mut Vec<crate::render::LineVertex>) {
+        use crate::render::{push_line, DrawObject};
+        for s in self.plugin_shapes.values() {
+            for (id, _, c) in &s.meshes {
+                objects.push(DrawObject { mesh_id: *id, model: glam::Mat4::IDENTITY, color: *c, selected: false, overhang: false, ghost: c[3] < 1.0 });
+            }
+            for h in &s.highlights {
+                // Only while the model is the one it was made for.
+                if let Some(o) = self.plate().objects.iter().find(|o| o.id == h.object && o.mesh_id == h.mesh_of && o.visible) {
+                    objects.push(DrawObject { mesh_id: h.id, model: o.matrix(), color: h.color, selected: false, overhang: false, ghost: false });
+                }
+            }
+            for (pts, c, closed) in &s.overlay.lines {
+                for w in pts.windows(2) {
+                    push_line(lines, w[0], w[1], *c);
+                }
+                if *closed && pts.len() > 2 {
+                    push_line(lines, pts[pts.len() - 1], pts[0], *c);
+                }
+            }
+            for (a, b, c) in &s.overlay.arrows {
+                push_line(lines, *a, *b, *c);
+                let d = *b - *a;
+                let len = d.length();
+                if len > 1e-4 {
+                    let dir = d / len;
+                    let side = dir.any_orthonormal_vector() * (len * 0.12).min(3.0);
+                    let back = *b - dir * (len * 0.2).min(5.0);
+                    push_line(lines, *b, back + side, *c);
+                    push_line(lines, *b, back - side, *c);
+                }
+            }
+        }
+    }
+
+    /// A plugin's mesh for the plate view, by its draw id.
+    pub(super) fn plugin_mesh(&self, id: u64) -> Option<Arc<crate::mesh::Mesh>> {
+        self.plugin_shapes.values().find_map(|s| s.meshes.iter().find(|m| m.0 == id).map(|m| Arc::clone(&m.1)).or_else(|| s.highlights.iter().find(|h| h.id == id).map(|h| Arc::clone(&h.mesh))))
+    }
+
+    /// What plugins draw flat on top: points and labels.
+    pub(super) fn plugin_markers(&self, painter: &egui::Painter, to_screen: impl Fn(glam::Vec3) -> Option<Pos2>) {
+        for s in self.plugin_shapes.values() {
+            for (at, c, size) in &s.overlay.points {
+                if let Some(p) = to_screen(*at) {
+                    painter.circle(p, *size * 0.5, Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3]), egui::Stroke::new(1.0, Color32::BLACK));
+                }
+            }
+            for (at, text) in &s.overlay.labels {
+                if let Some(p) = to_screen(*at) {
+                    let galley = painter.layout_no_wrap(text.clone(), egui::FontId::proportional(12.0), Color32::WHITE);
+                    let bg = egui::Rect::from_center_size(p + Vec2::new(0.0, -14.0), galley.size() + Vec2::new(10.0, 4.0));
+                    painter.rect_filled(bg, 4.0, Color32::from_black_alpha(190));
+                    painter.galley(bg.min + Vec2::new(5.0, 2.0), galley, Color32::WHITE);
+                }
+            }
+        }
+    }
+}
+
+/// The name the support preview's shapes go by in `App::plugin_shapes`; no plugin id starts
+/// with `#`.
+pub const SUPPORT_SHAPES: &str = "#supports";
+
+/// A support plugin's supports shown on the plate before slicing: built in the background
+/// whenever the models or the settings change, and drawn with the marks the plugin made.
+#[derive(Default)]
+pub struct SupportPreview {
+    /// What the shown supports were built for; 0 when none are shown.
+    pub key: u64,
+    /// A build that is running, with what it is for.
+    pub running: Option<(u64, crate::slicing::Progress, std::sync::mpsc::Receiver<Result<Vec<(u64, Arc<crate::plugins::hooks::support::Answer>)>, String>>)>,
+    /// The plugin's report lines, each after the name of its model.
+    pub report: Vec<String>,
+    pub error: Option<String>,
+}
+
+impl App {
+    /// What the support preview depends on: the models and where they are, the printer and
+    /// print settings, and the support plugin with its values.
+    fn support_preview_key(&self) -> u64 {
+        let mut h = 0xcbf2_9ce4_8422_2325;
+        for o in self.plate().objects.iter().filter(|o| o.visible) {
+            let data = serde_json::to_string(&o.plugin_data).unwrap_or_default();
+            h = super::actions::hash_text(&format!("{} {} {} {:?} {:?} {:?} {:?} {:?} {data}", o.id, o.mesh_id, o.name, o.rot, o.scale, o.pos, o.pivot, (o.extruder, o.support_extruder, o.support_interface_extruder)), h);
+        }
+        if let Ok(t) = serde_json::to_string(&(&self.fdm_printer, &self.fdm_process, self.filaments.len())) {
+            h = super::actions::hash_text(&t, h);
+        }
+        let plugin = self.plugins.get(&self.fdm_process.support_plugin).map(|p| p.hash.as_str()).unwrap_or("missing");
+        super::actions::hash_text(plugin, h).max(1)
+    }
+
+    /// Keeps the support preview in step with the plate: starts a build when something it
+    /// depends on changed, and shows the supports, marks and report when the build is done.
+    pub(super) fn follow_support_preview(&mut self, ctx: &egui::Context) {
+        // Shapes of plugins that were taken away go with them.
+        let plugins = &self.plugins;
+        self.plugin_shapes.retain(|id, _| id == SUPPORT_SHAPES || plugins.get(id).is_some());
+        let wanted = !self.resin() && self.fdm_process.support == crate::profiles::SupportKind::Plugin && self.plugins.get(&self.fdm_process.support_plugin).is_some();
+        if !wanted {
+            if self.support_preview.key != 0 || self.support_preview.running.is_some() || self.support_preview.error.is_some() {
+                self.clear_support_preview();
+            }
+            return;
+        }
+        if let Some((key, _, rx)) = &self.support_preview.running {
+            match rx.try_recv() {
+                Ok(answer) => {
+                    let key = *key;
+                    self.support_preview.running = None;
+                    self.show_support_preview(key, answer);
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(100)),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.support_preview.running = None,
+            }
+        }
+        // Not while a model is being moved: once it is let go.
+        if self.drag.is_some() {
+            return;
+        }
+        let key = self.support_preview_key();
+        if key == self.support_preview.key || self.support_preview.running.as_ref().is_some_and(|r| r.0 == key) {
+            return;
+        }
+        if let Some((_, progress, _)) = self.support_preview.running.take() {
+            progress.cancel();
+        }
+        // The shown supports no longer fit; they come back when the new ones are built.
+        if self.support_preview.key != 0 {
+            self.plugin_shapes.remove(SUPPORT_SHAPES);
+            self.support_preview.key = 0;
+        }
+        self.start_support_preview(ctx, key);
+    }
+
+    fn clear_support_preview(&mut self) {
+        if let Some((_, progress, _)) = self.support_preview.running.take() {
+            progress.cancel();
+        }
+        self.plugin_shapes.remove(SUPPORT_SHAPES);
+        self.support_preview = SupportPreview::default();
+    }
+
+    /// Starts building the preview in the background, for the visible models.
+    fn start_support_preview(&mut self, ctx: &egui::Context, key: u64) {
+        let objects: Vec<crate::scene::PlateObject> = self.plate().objects.iter().filter(|o| o.visible).cloned().collect();
+        let step = match crate::plugins::hooks::support::step(&self.plugins, &self.fdm_process.support_plugin, &self.fdm_process.plugins, false) {
+            Ok((Some(step), _)) => step,
+            Ok((None, _)) => return,
+            Err(e) => {
+                self.support_preview.key = key;
+                self.support_preview.error = Some(e);
+                return;
+            }
+        };
+        let job = crate::fdm::FdmJob {
+            objects: Vec::new(),
+            printer: self.fdm_printer.clone(),
+            filaments: self.filaments.clone(),
+            mixes: self.mixes.clone(),
+            process: self.fdm_process.clone(),
+            z_changes: self.plate().z_changes.clone(),
+            layer_actions: self.plate().layer_actions.clone(),
+            thumbnails: Vec::new(),
+        };
+        let progress = crate::slicing::Progress::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (p, ctx2) = (progress.clone(), ctx.clone());
+        let spawned = std::thread::Builder::new().name("support-preview".into()).spawn(move || {
+            let mut job = job;
+            job.objects = objects.iter().map(super::actions::job_object).collect();
+            let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::fdm::plugin_support_answers(&job, &step, &p)));
+            let answer = match run {
+                Ok(r) => r.map(|list| objects.iter().zip(list).filter_map(|(o, a)| Some((o.id, a?))).collect()),
+                Err(_) => Err(format!("The plugin {} stopped with a problem.", step.plugin.manifest.name)),
+            };
+            if !p.cancelled() {
+                let _ = tx.send(answer);
+                ctx2.request_repaint();
+            }
+        });
+        if spawned.is_ok() {
+            self.support_preview.running = Some((key, progress, rx));
+        }
+    }
+
+    /// Shows a finished build: the pieces in their role's colour and the marks on the models.
+    fn show_support_preview(&mut self, key: u64, answer: Result<Vec<(u64, Arc<crate::plugins::hooks::support::Answer>)>, String>) {
+        use crate::plugins::hooks::support::Role;
+        self.support_preview.key = key;
+        self.support_preview.report.clear();
+        self.support_preview.error = None;
+        let list = match answer {
+            Ok(list) => list,
+            Err(e) => {
+                self.plugin_shapes.remove(SUPPORT_SHAPES);
+                self.support_preview.error = Some(e);
+                return;
+            }
+        };
+        let mut shapes = PluginShapes::default();
+        let mut marks = Vec::new();
+        for (id, a) in &list {
+            let name = self.plate().objects.iter().find(|o| o.id == *id).map(|o| o.name.clone()).unwrap_or_default();
+            self.support_preview.report.extend(a.report.iter().chain(&a.warnings).map(|l| format!("{name}: {l}")));
+            for (role, mesh) in &a.pieces {
+                let color = match role {
+                    Role::Part => [0.95, 0.72, 0.35, 0.9],
+                    Role::Support => [0.62, 0.68, 0.76, 0.8],
+                    Role::Interface => [0.35, 0.78, 0.72, 0.85],
+                };
+                shapes.meshes.push((crate::scene::next_id(), Arc::clone(mesh), color));
+            }
+            marks.extend(a.marks.iter().map(|(faces, tone)| overlay::Highlight { object: *id, faces: faces.clone(), tone: *tone }));
+        }
+        shapes.highlights = self.highlight_meshes(&marks);
+        self.plugin_shapes.insert(SUPPORT_SHAPES.to_owned(), shapes);
+    }
+
+    /// The preview's state under the support plugin's cards on the Support tab: building,
+    /// the plugin's report, or why it failed.
+    pub(super) fn support_preview_ui(&self, ui: &mut egui::Ui) {
+        if self.support_preview.running.is_some() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(RichText::new(i18n::tr("Building the supports to show them on the plate…")).color(ui_dim()));
+            });
+        }
+        if let Some(e) = &self.support_preview.error {
+            ui.label(RichText::new(e).color(Color32::from_rgb(232, 110, 100)));
+        }
+        if !self.support_preview.report.is_empty() {
+            ui.add_space(4.0);
+            for l in &self.support_preview.report {
+                ui.label(RichText::new(l).color(ui_dim()).small());
+            }
+        }
+    }
+}
+
+/// What one plugin draws on the plate (`overlay` and `highlight` in its answers).
+#[derive(Default)]
+pub struct PluginShapes {
+    pub overlay: Overlay,
+    /// The overlay's meshes with their draw ids and colours.
+    pub meshes: Vec<(u64, Arc<crate::mesh::Mesh>, [f32; 4])>,
+    pub highlights: Vec<HighlightMesh>,
+}
+
+impl PluginShapes {
+    fn set_overlay(&mut self, mut o: Overlay) {
+        self.meshes = std::mem::take(&mut o.meshes).into_iter().map(|(m, c)| (crate::scene::next_id(), Arc::new(m), [c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0, c[3] as f32 / 255.0])).collect();
+        self.overlay = o;
+    }
+}
+
+/// Highlighted faces of one model, as a mesh in its own coordinates.
+pub struct HighlightMesh {
+    pub object: u64,
+    /// The model's mesh it was made from; a changed model drops it.
+    pub mesh_of: u64,
+    pub id: u64,
+    pub mesh: Arc<crate::mesh::Mesh>,
+    pub color: [f32; 4],
 }
 
 /// A plugin's items for one menu, with command ids `plugin/<plugin id>/<item id>`. A
@@ -897,4 +1298,110 @@ impl App {
         }
         Ok(())
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plugins::testing::{event_body, manifest, module};
+
+    /// A plugin's tool hears that it is on, gets a click with what is under it, and answers
+    /// with lines, a label and highlighted faces for the plate and data kept on the model,
+    /// which Undo takes back. Leaving the tool tells it so.
+    #[test]
+    fn a_plugin_tool_draws_on_the_plate_and_keeps_data_on_the_model() {
+        let ctx = egui::Context::default();
+        let mut app = App::build(&ctx, None, super::super::StartOptions { empty: true, no_session: true, ..Default::default() });
+        app.add_shape("cube", crate::mesh::make_box(glam::Vec3::splat(10.0)));
+        let id = app.plate().objects[0].id;
+        let answer = format!(
+            r#"{{"overlay": {{"lines": [{{"points": [[0, 0, 0], [5, 5, 5]]}}], "labels": [{{"at": [1, 1, 1], "text": "Fin"}}], "meshes": [{{"vertices": [[0, 0, 0], [1, 0, 0], [0, 1, 0]], "triangles": [[0, 1, 2]]}}]}},
+                "highlight": [{{"object": {id}, "faces": [0, 1, 999], "tone": "bad"}}],
+                "commands": [{{"command": "object.data.set", "id": {id}, "data": {{"fins": 1}}}}]}}"#
+        );
+        let m = manifest("org.test.tool", "ui", r#", "permissions": ["ui.tool", "commands"], "commandAllowlist": ["object.data.set"], "contributes": {"tools": [{"id": "draw", "icon": "paint", "drag": true}]}"#);
+        let p = Arc::new(Plugin::from_bytes(&module(&m, &event_body(&answer)), PathBuf::new()).unwrap());
+        app.plugins.plugins.push(Arc::clone(&p));
+        assert_eq!(app.plugin_plate_tools().len(), 1);
+        let undo_before = app.undo.len();
+
+        app.use_plugin_tool(&ctx, Arc::clone(&p), p.manifest.contributes.tools[0].clone());
+        assert_eq!(app.tool, super::super::Tool::Plugin);
+        let hit = Some((id, glam::Vec3::new(5.0, 5.0, 10.0), glam::Vec3::Z, 0usize));
+        app.plugin_tool_event(&ctx, "pick", None, hit, (glam::Vec3::new(5.0, 5.0, 50.0), -glam::Vec3::Z), egui::Modifiers::default());
+        let s = &app.plugin_shapes["org.test.tool"];
+        assert_eq!((s.overlay.lines.len(), s.overlay.labels.len(), s.meshes.len()), (1, 1, 1));
+        // Face 999 isn't the cube's, so two faces are highlighted.
+        assert_eq!(s.highlights[0].mesh.t.len(), 2);
+        let (mesh_id, highlight_id) = (s.meshes[0].0, s.highlights[0].id);
+        assert!(app.plugin_mesh(mesh_id).is_some() && app.plugin_mesh(highlight_id).is_some());
+        let (mut objects, mut lines) = (Vec::new(), Vec::new());
+        app.plugin_draw(&mut objects, &mut lines);
+        assert_eq!((objects.len(), lines.len()), (2, 2));
+        assert_eq!(app.plate().objects[0].plugin_data["org.test.tool"]["fins"], 1);
+
+        // The tool's "on" and the click each kept the data: two steps of Undo.
+        assert_eq!(app.undo.len(), undo_before + 2);
+        app.do_undo();
+        app.do_undo();
+        assert!(app.plate().objects[0].plugin_data.is_empty());
+
+        app.tool = super::super::Tool::Move;
+        app.follow_plugin_tool(&ctx);
+        assert!(app.plugin_tool.is_none());
+    }
+
+    /// A support plugin's supports show on the plate before slicing, with its marks and its
+    /// report on the Support tab. Moving the model takes them away until they are built again,
+    /// and another support type clears them.
+    #[test]
+    fn the_support_plugin_shows_its_supports_before_slicing() {
+        use crate::plugins::hooks;
+        let ctx = egui::Context::default();
+        let mut app = App::build(&ctx, None, super::super::StartOptions { empty: true, no_session: true, ..Default::default() });
+        app.mode = super::super::Mode::Filament;
+        app.add_shape("cube", crate::mesh::make_box(glam::Vec3::splat(10.0)));
+        let id = app.plate().objects[0].id;
+        let pillar = crate::mesh::make_box(glam::Vec3::new(4.0, 4.0, 8.0));
+        let roles = vec![1u8; pillar.t.len()];
+        let header = json!({"report": ["1 pillar"], "warnings": ["Check the corner."], "marks": [{"faces": [0, 1], "tone": "warn"}]});
+        let answer = hooks::export::container_with(hooks::support::ANSWER_MAGIC, &header, &[&hooks::mesh::encode(&pillar), &roles]);
+        let wasm = crate::plugins::testing::module(&crate::plugins::testing::manifest("org.test.pillar", "support", r#", "printer": "fdm""#), &crate::plugins::testing::answering(&answer));
+        app.plugins.plugins.push(Arc::new(Plugin::from_bytes(&wasm, PathBuf::new()).unwrap()));
+        app.fdm_process.support = crate::profiles::SupportKind::Plugin;
+        app.fdm_process.support_plugin = "org.test.pillar".into();
+
+        let settle = |app: &mut App| {
+            for _ in 0..500 {
+                app.follow_support_preview(&ctx);
+                if app.support_preview.running.is_none() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            panic!("the preview never finished");
+        };
+        settle(&mut app);
+        assert!(app.support_preview.error.is_none(), "{:?}", app.support_preview.error);
+        let s = &app.plugin_shapes[SUPPORT_SHAPES];
+        assert_eq!(s.meshes.len(), 1);
+        assert_eq!(s.meshes[0].1.t.len(), pillar.t.len());
+        assert_eq!((s.highlights.len(), s.highlights[0].object, s.highlights[0].mesh.t.len()), (1, id, 2));
+        assert_eq!(app.support_preview.report, vec!["cube: 1 pillar".to_string(), "cube: Check the corner.".to_string()]);
+        let (mut objects, mut lines) = (Vec::new(), Vec::new());
+        app.plugin_draw(&mut objects, &mut lines);
+        assert_eq!(objects.len(), 2);
+
+        // Moved: the old supports go at once, and new ones come.
+        app.plate_mut().objects[0].pos.x += 20.0;
+        app.follow_support_preview(&ctx);
+        assert!(!app.plugin_shapes.contains_key(SUPPORT_SHAPES));
+        settle(&mut app);
+        assert!(app.plugin_shapes.contains_key(SUPPORT_SHAPES));
+
+        app.fdm_process.support = crate::profiles::SupportKind::Normal;
+        app.follow_support_preview(&ctx);
+        assert!(!app.plugin_shapes.contains_key(SUPPORT_SHAPES) && app.support_preview.report.is_empty());
+    }
+
 }

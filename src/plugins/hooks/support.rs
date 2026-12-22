@@ -10,8 +10,10 @@
 //!         and one role byte per support triangle (0 part, 1 support, 2 interface)
 //! ```
 //!
-//! The answer's header may hold `warnings`, shown under WORTH CHECKING; other keys are left
-//! for later versions and ignored. Answers are kept for the last few models, so slicing again with nothing changed doesn't
+//! The answer's header may hold `warnings`, shown under WORTH CHECKING, `report`, lines that
+//! say what was built, shown on the Support tab, and `marks`, faces of the model painted red,
+//! amber or blue on the plate (`[{"faces": [..], "tone": "bad"}]`). Other keys are left for
+//! later versions and ignored. Answers are kept for the last few models, so slicing again with nothing changed doesn't
 //! run a slow plugin again.
 
 use super::super::manifest::Kind;
@@ -59,6 +61,10 @@ pub struct Answer {
     /// The supports, one mesh per role that has any triangles, in plate coordinates.
     pub pieces: Vec<(Role, Arc<Mesh>)>,
     pub warnings: Vec<String>,
+    /// Lines saying what was built, for the Support tab.
+    pub report: Vec<String>,
+    /// Faces of the model handed in, with how they look on the plate.
+    pub marks: Vec<(Vec<u32>, super::super::overlay::Tone)>,
 }
 
 /// What the plugin is told about the print besides the model. `levels` are the tops of the
@@ -131,7 +137,11 @@ pub fn read_answer(b: &[u8]) -> Result<Answer, String> {
         }
         list.iter().map(|l| l.as_str().map(|s| s.chars().take(MAX_LINE).collect()).ok_or_else(|| format!("\"{key}\" must be a list of texts"))).collect()
     };
-    let mut answer = Answer { warnings: lines("warnings")?, ..Answer::default() };
+    let marks = match header.get("marks") {
+        Some(v) => super::super::overlay::parse_marks(v)?,
+        None => Vec::new(),
+    };
+    let mut answer = Answer { warnings: lines("warnings")?, report: lines("report")?, marks, ..Answer::default() };
     if blobs.len() == 2 {
         let mesh = super::mesh::decode(blobs[0])?;
         let roles = blobs[1];
@@ -230,8 +240,10 @@ mod tests {
         let mut roles = vec![1u8; block.t.len()];
         roles[0] = 2;
         roles[1] = 2;
-        let a = read_answer(&answer(r#"{"warnings":["Hm"],"later":1}"#, &[&m, &roles])).unwrap();
+        let a = read_answer(&answer(r#"{"warnings":["Hm"],"report":["4 pillars"],"marks":[{"faces":[1,2],"tone":"bad"}],"later":1}"#, &[&m, &roles])).unwrap();
         assert_eq!(a.warnings, vec!["Hm".to_string()]);
+        assert_eq!(a.report, vec!["4 pillars".to_string()]);
+        assert_eq!(a.marks, vec![(vec![1, 2], super::super::super::overlay::Tone::Bad)]);
         assert_eq!(a.pieces.len(), 2);
         assert_eq!((a.pieces[0].0, a.pieces[0].1.t.len()), (Role::Support, block.t.len() - 2));
         assert_eq!((a.pieces[1].0, a.pieces[1].1.t.len()), (Role::Interface, 2));
@@ -246,6 +258,7 @@ mod tests {
         assert!(wrong(answer("{}", &[&m, &bad_roles])).contains("role 7"));
         assert!(wrong(answer(r#"{"warnings":"one"}"#, &[])).contains("list of texts"));
         assert!(wrong(answer(r#"[1]"#, &[])).contains("JSON object"));
+        assert!(wrong(answer(r#"{"marks":[{"faces":"all"}]}"#, &[])).contains("faces"));
         let mut long = answer("{}", &[]);
         long.push(0);
         assert!(wrong(long).contains("more after"));

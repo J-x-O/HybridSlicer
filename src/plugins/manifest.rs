@@ -258,6 +258,21 @@ pub struct ToolbarButton {
     pub tip: String,
 }
 
+/// A tool for the plate view, among the model tools. While it is on, clicks on the plate go
+/// to the plugin as `pick` events, and with `drag` also `drag` events.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlateTool {
+    pub id: String,
+    /// One of [`ICONS`], or a small SVG drawing, as for toolbar buttons.
+    #[serde(default)]
+    pub icon: String,
+    #[serde(default)]
+    pub tip: String,
+    #[serde(default)]
+    pub drag: bool,
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Contributions {
@@ -267,6 +282,8 @@ pub struct Contributions {
     pub menu: Vec<MenuItem>,
     #[serde(default)]
     pub toolbar: Vec<ToolbarButton>,
+    #[serde(default)]
+    pub tools: Vec<PlateTool>,
 }
 
 /// How a plugin's code runs.
@@ -385,7 +402,7 @@ pub fn is_package_path(p: &str) -> bool {
 }
 
 /// What a plugin may do beyond its own work. The person agrees to these when installing it.
-pub const PERMISSIONS: &[&str] = &["progress", "settings", "commands", "ui.card", "ui.menu", "ui.toolbar"];
+pub const PERMISSIONS: &[&str] = &["progress", "settings", "commands", "ui.card", "ui.menu", "ui.toolbar", "ui.tool"];
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -506,6 +523,21 @@ impl Manifest {
             if !svg && !b.icon.is_empty() && !ICONS.contains(&b.icon.as_str()) {
                 return Err(format!("The toolbar button {} has the icon {:?}; use one of {} or a small SVG drawing.", b.id, b.icon, ICONS.join(", ")));
             }
+        }
+        for t in &self.contributes.tools {
+            if !is_id(&t.id) {
+                return Err(format!("The tool id {:?} must be 1 to 64 letters, digits, dots, dashes or underscores.", t.id));
+            }
+            let svg = t.icon.trim_start().starts_with('<');
+            if svg && t.icon.len() > MAX_ICON_SVG {
+                return Err(format!("The icon of the tool {} is larger than 8 KiB.", t.id));
+            }
+            if !svg && !t.icon.is_empty() && !ICONS.contains(&t.icon.as_str()) {
+                return Err(format!("The tool {} has the icon {:?}; use one of {} or a small SVG drawing.", t.id, t.icon, ICONS.join(", ")));
+            }
+        }
+        if !self.contributes.tools.is_empty() {
+            self.needs("ui.tool", "plate tools")?;
         }
         for c in &self.contributes.cards {
             if c.selection && !c.dynamic {

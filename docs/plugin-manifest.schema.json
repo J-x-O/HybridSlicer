@@ -107,6 +107,13 @@
           "items": {
             "$ref": "#/$defs/toolbarButton"
           }
+        },
+        "tools": {
+          "type": "array",
+          "description": "Tools for the plate view: a button each among the model tools. While one is on, clicks on the plate (and drags, with \"drag\") go to the plugin's hs_event. Needs the ui.tool permission.",
+          "items": {
+            "$ref": "#/$defs/plateTool"
+          }
         }
       }
     },
@@ -120,7 +127,8 @@
           "commands",
           "ui.card",
           "ui.menu",
-          "ui.toolbar"
+          "ui.toolbar",
+          "ui.tool"
         ]
       }
     },
@@ -134,6 +142,8 @@
           "plugin.params.set",
           "object.add",
           "object.select",
+          "object.data.set",
+          "object.rotate",
           "plate.arrange",
           "slice.start",
           "toast",
@@ -491,6 +501,62 @@
         },
         "tip": {
           "type": "string"
+        }
+      }
+    },
+    "plateTool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$"
+        },
+        "icon": {
+          "type": "string",
+          "maxLength": 8192,
+          "description": "One of the app's icons (move, rotate, scale, lay-flat, cut, support, drain, measure, paint, arrange, orient, plus, eye, trash, home, layers, close, undo) or a small SVG drawing of at most 8 KiB.",
+          "anyOf": [
+            {
+              "enum": [
+                "move",
+                "rotate",
+                "scale",
+                "lay-flat",
+                "cut",
+                "support",
+                "drain",
+                "measure",
+                "paint",
+                "arrange",
+                "orient",
+                "plus",
+                "eye",
+                "trash",
+                "home",
+                "layers",
+                "close",
+                "undo"
+              ]
+            },
+            {
+              "pattern": "^\\s*<"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "tip": {
+          "type": "string"
+        },
+        "drag": {
+          "type": "boolean",
+          "default": false,
+          "description": "Also send drag events (start, move, end) while the primary button is held."
         }
       }
     }

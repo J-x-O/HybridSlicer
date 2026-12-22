@@ -81,11 +81,15 @@ PART, SUPPORT, INTERFACE = 0, 1, 2
 
 class Supports:
     """What a support plugin answers for one model: pieces, each a Mesh in plate coordinates with
-    its role (PART, SUPPORT or INTERFACE), and warnings to show under WORTH CHECKING."""
+    its role (PART, SUPPORT or INTERFACE), warnings to show under WORTH CHECKING, lines saying
+    what was built (report, shown on the Support tab) and faces of the model to paint on the
+    plate (marks, each with a tone: "bad" red, "warn" amber, "info" blue)."""
 
     def __init__(self):
         self.pieces = []
         self.warnings = []
+        self.report = []
+        self.marks = []
 
     def add(self, mesh, role=SUPPORT):
         if role not in (PART, SUPPORT, INTERFACE):
@@ -97,6 +101,16 @@ class Supports:
         self.warnings.append(str(text))
         return self
 
+    def tell(self, text):
+        self.report.append(str(text))
+        return self
+
+    def mark(self, faces, tone="warn"):
+        if tone not in ("bad", "warn", "info"):
+            raise ValueError('a tone is "bad", "warn" or "info"')
+        self.marks.append({"faces": [int(f) for f in faces], "tone": tone})
+        return self
+
     def to_bytes(self):
         whole, roles = Mesh(), bytearray()
         for mesh, role in self.pieces:
@@ -105,7 +119,7 @@ class Supports:
             whole.triangles += [(a + base, b + base, c + base) for a, b, c in mesh.triangles]
             roles += bytes([role]) * len(mesh.triangles)
         blobs = [whole.to_bytes(), bytes(roles)] if whole.triangles else []
-        return _container(b"HSO1", {"warnings": self.warnings}, blobs)
+        return _container(b"HSO1", {"warnings": self.warnings, "report": self.report, "marks": self.marks}, blobs)
 
 
 def _container(magic, header, blobs):

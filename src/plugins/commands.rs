@@ -11,7 +11,10 @@ use glam::Vec3;
 use serde_json::{Map, Value};
 
 /// Every command a plugin may ask for.
-pub const ALLOWED: &[&str] = &["setting.set", "plugin.params.set", "object.add", "object.select", "plate.arrange", "slice.start", "toast", "ui.open"];
+pub const ALLOWED: &[&str] = &["setting.set", "plugin.params.set", "object.add", "object.select", "object.data.set", "object.rotate", "plate.arrange", "slice.start", "toast", "ui.open"];
+
+/// The most a plugin may keep on one model with `object.data.set`, as JSON.
+pub const MAX_OBJECT_DATA: usize = 1 << 20;
 
 /// The windows `ui.open` may open.
 pub const WINDOWS: &[&str] = &["printer", "material", "note", "mixes", "lists", "shortcuts", "about", "plugins"];
@@ -35,6 +38,11 @@ pub enum Command {
     ParamsSet(Map<String, Value>),
     ObjectAdd { name: String, mesh: Mesh },
     ObjectSelect(Vec<u64>),
+    /// Keeps this plugin's own data on a model (`None` takes it away). It goes with the
+    /// model into projects and into a support plugin's input.
+    ObjectData { id: u64, data: Option<Value> },
+    /// Turns a model by a rotation (x, y, z, w), about its middle, and sets it on the plate.
+    ObjectRotate { id: u64, quat: glam::Quat },
     PlateArrange,
     SliceStart,
     Toast { text: String, tone: Tone },
@@ -44,7 +52,7 @@ pub enum Command {
 impl Command {
     /// Whether it changes the plate, so the batch needs an undo step.
     pub fn changes_plate(&self) -> bool {
-        matches!(self, Command::ObjectAdd { .. } | Command::PlateArrange)
+        matches!(self, Command::ObjectAdd { .. } | Command::PlateArrange | Command::ObjectData { .. } | Command::ObjectRotate { .. })
     }
 }
 
@@ -103,6 +111,20 @@ pub fn parse(list: &Value, allowlist: &[String]) -> Result<Vec<Command>, String>
             "object.select" => {
                 let ids = c.get("ids").and_then(Value::as_array).ok_or("object.select needs \"ids\"")?;
                 Command::ObjectSelect(ids.iter().filter_map(Value::as_u64).collect())
+            }
+            "object.data.set" => {
+                let id = c.get("id").and_then(Value::as_u64).ok_or("object.data.set needs the model's \"id\"")?;
+                let data = c.get("data").cloned().filter(|d| !d.is_null());
+                if data.as_ref().is_some_and(|d| serde_json::to_vec(d).map_or(usize::MAX, |b| b.len()) > MAX_OBJECT_DATA) {
+                    return Err(format!("object.data.set may keep at most {} MiB on a model", MAX_OBJECT_DATA >> 20));
+                }
+                Command::ObjectData { id, data }
+            }
+            "object.rotate" => {
+                let id = c.get("id").and_then(Value::as_u64).ok_or("object.rotate needs the model's \"id\"")?;
+                let q: Vec<f32> = c.get("quat").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_f64).map(|x| x as f32).collect()).unwrap_or_default();
+                let quat = (q.len() == 4).then(|| glam::Quat::from_xyzw(q[0], q[1], q[2], q[3])).filter(|q| q.is_finite() && q.length() > 1e-6).ok_or("object.rotate needs \"quat\": [x, y, z, w], a rotation")?;
+                Command::ObjectRotate { id, quat: quat.normalize() }
             }
             "plate.arrange" => Command::PlateArrange,
             "slice.start" => Command::SliceStart,
@@ -168,6 +190,19 @@ mod tests {
         assert!(parse(&json!([{"command": "toast"}]), &allow(&["toast"])).is_err());
         let many: Vec<Value> = (0..65).map(|_| json!({"command": "slice.start"})).collect();
         assert!(parse(&Value::Array(many), &allow(&["slice.start"])).is_err());
+    }
+
+    #[test]
+    fn model_data_and_turns_are_checked() {
+        let a = allow(&["object.data.set", "object.rotate"]);
+        let ok = parse(&json!([{"command": "object.data.set", "id": 7, "data": {"fins": [1, 2]}}, {"command": "object.data.set", "id": 7, "data": null}, {"command": "object.rotate", "id": 7, "quat": [0, 0, 2, 0]}]), &a).unwrap();
+        assert!(matches!(&ok[0], Command::ObjectData { id: 7, data: Some(_) }));
+        assert!(matches!(&ok[1], Command::ObjectData { id: 7, data: None }));
+        assert!(matches!(&ok[2], Command::ObjectRotate { id: 7, quat } if (quat.z - 1.0).abs() < 1e-6));
+        assert!(parse(&json!([{"command": "object.rotate", "id": 7, "quat": [0, 0, 0, 0]}]), &a).is_err());
+        assert!(parse(&json!([{"command": "object.data.set", "data": 1}]), &a).is_err());
+        let big = "x".repeat(MAX_OBJECT_DATA + 1);
+        assert!(parse(&json!([{"command": "object.data.set", "id": 1, "data": big}]), &a).unwrap_err().contains("MiB"));
     }
 
     #[test]

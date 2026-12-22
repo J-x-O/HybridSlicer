@@ -407,6 +407,9 @@ impl App {
                     if tab == 3 && !support_cards.is_empty() {
                         plugin_tab(ui, &mut rows, &support_cards, &mut self.fdm_process.plugins, &base.plugins, true);
                     }
+                    if tab == 3 && !self.resin() && self.fdm_process.support == SupportKind::Plugin {
+                        self.support_preview_ui(ui);
+                    }
                 }
             }
         }

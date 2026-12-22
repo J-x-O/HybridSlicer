@@ -269,7 +269,7 @@ ones a schema can't make, such as a card naming a param the manifest doesn't lis
 | `mode` | For `gcode`: `layers` (default) or `whole`. |
 | `params` | The values it takes, in the order the rows show. |
 | `contributes` | Cards, menu items and toolbar buttons. |
-| `permissions` | What it may do beyond its own work: `progress`, `settings`, `commands`, `ui.card`, `ui.menu`, `ui.toolbar`. |
+| `permissions` | What it may do beyond its own work: `progress`, `settings`, `commands`, `ui.card`, `ui.menu`, `ui.toolbar`, `ui.tool`. |
 | `commandAllowlist` | The app commands it may run (needs `commands`): `setting.set`, `plugin.params.set`, `object.add`, `object.select`, `plate.arrange`, `slice.start`, `toast`, `ui.open`. |
 | `extensions` | For `exporter`: the file name endings it writes, without the dot (letters and digits). |
 | `printer` | For `exporter`: `fdm` or `resin`, the print it writes. For `support`: `fdm`. |
@@ -324,6 +324,17 @@ so presets and projects keep them.
 | `icon` | One of the app's icons: `move`, `rotate`, `scale`, `lay-flat`, `cut`, `support`, `drain`, `measure`, `paint`, `arrange`, `orient`, `plus`, `eye`, `trash`, `home`, `layers`, `close`, `undo`. Or a small SVG drawing (at most 8 KiB, starting with `<`); its filled shapes are drawn as outlines. |
 | `tip` | The text shown when the pointer rests on the button. |
 
+### Plate tools
+
+`contributes.tools` entries (need `ui.tool`) are tools for the plate, like Move or Paint: a
+button below the plate's own tools, and while it is on, the plugin hears what the person does
+on the plate (see [Plate tools and drawing on the plate](#plate-tools-and-drawing-on-the-plate)).
+
+| Field | Meaning |
+|---|---|
+| `id`, `icon`, `tip` | As for a toolbar button. |
+| `drag` | `true` to get `drag` events while the primary button is held. The view then doesn't turn while dragging on a model, so the plugin can draw with it. Default `false`. |
+
 ## Events (`hs_event`)
 
 A dynamic card, a menu item and a toolbar button talk to the plugin through `hs_event`. Each
@@ -340,25 +351,28 @@ waits, so answer quickly. The event is JSON:
 
 | Field | Meaning |
 |---|---|
-| `type` | `open` (a dynamic card is shown for the first time), `click` (a button, menu item or toolbar button), `change` (a field of the card), `selection` (the selected models changed, for cards with `"selection": true`). |
+| `type` | `open` (a dynamic card is shown for the first time), `click` (a button, menu item or toolbar button), `change` (a field of the card), `selection` (the selected models changed, for cards with `"selection": true`), `tool`, `pick` and `drag` (a plate tool, see below). |
 | `card` | The card's id, or `null` for a menu item or toolbar button. |
 | `target` | The id of the button, field, menu item or toolbar button. |
 | `value` | The field's new value for `change`. |
 | `values` | Every field of the card as the person left it. |
 | `state` | What the card's last answer asked to keep (`null` at first). |
 | `params` | The plugin's values in the current print, checked. |
-| `context` | What is on the plate: printer kind, `prepare` or `preview`, the selected models with their size in mm, the number of models, and whether there is a sliced result. |
+| `context` | What is on the plate: printer kind, `prepare` or `preview`, the selected models with their size in mm and `data` (what this plugin keeps on each, see `object.data.set`), the number of models, and whether there is a sliced result. |
 
 The answer is JSON; every field is optional:
 
 ```json
-{"items": [...], "state": {"count": 4}, "message": "Saved.", "commands": [...]}
+{"items": [...], "state": {"count": 4}, "message": "Saved.", "commands": [...],
+ "overlay": {...}, "highlight": [...]}
 ```
 
 - `items`: what the card shows now (see below). Without it, the card keeps its items.
 - `state`: kept for the card and given back with its next event, at most 4 MiB.
 - `message`: a line below the card's items; after a menu item or button, a short note.
 - `commands`: app commands to run (see [Commands](#commands)).
+- `overlay` and `highlight`: what the plugin draws on the plate (see
+  [Plate tools and drawing on the plate](#plate-tools-and-drawing-on-the-plate)).
 
 A failed event shows its error at the top of the card (or as a note, for a menu item), and the
 card keeps its items.
@@ -382,6 +396,49 @@ A field without `value` keeps what the person left in it. At most 500 items and 
 `row` and `group`; items of another type, or without the `id` they need, are left out. The text
 of items goes through the plugin's `translations`.
 
+### Plate tools and drawing on the plate
+
+While a plugin's plate tool is on (the person clicked its button), the plate view sends it:
+
+| `type` | When | `value` |
+|---|---|---|
+| `tool` | The tool was turned on, or left (another tool or Escape) | `true` or `false` |
+| `pick` | A click on the plate | what is under the pointer, below |
+| `drag` | The primary button held and moved, for a tool with `"drag": true`; `phase` is `start`, `move` (at most 30 a second) or `end` | what is under the pointer, with `phase` |
+
+`target` is the tool's id and `card` is `null`. What is under the pointer:
+
+```json
+{"object": 7, "point": [112.5, 98.2, 14.0], "normal": [0, 0, -1], "face": 1203,
+ "ray": {"from": [...], "dir": [...]}, "button": "primary",
+ "modifiers": {"shift": false, "ctrl": false, "alt": false}, "phase": "move"}
+```
+
+`point` and `normal` are in mm on the plate, Z up. `face` is the number of the model's
+triangle that was hit, counted in the model as loaded, so it stays the same when the model is
+moved or turned. Off the models, `object`, `normal` and `face` are `null` and `point` is where
+the pointer meets the plate (or `null` above the horizon). `ctrl` is Cmd on a Mac.
+
+Any answer may draw on the plate. What it draws stays until the plugin's next `overlay` or
+`highlight` replaces it; `null` clears it. Both are checked, and anything wrong refuses that
+part of the answer and shows why in a note.
+
+`overlay`, in mm on the plate; colours are `#rrggbb` or `#rrggbbaa`:
+
+| Field | Each entry | Limit |
+|---|---|---|
+| `lines` | `points` (at least two), `color`, `closed` | 200,000 points in all |
+| `points` | `at`, `color`, `size` (screen pixels, 1 to 30, default 5) | 10,000 |
+| `labels` | `at`, `text` (one line, up to 200 characters) | 200 |
+| `arrows` | `from`, `to`, `color` | 10,000 |
+| `meshes` | `vertices`, `triangles` (as for `object.add`), `color` (see-through when its alpha is below `ff`) | 100,000 triangles in all |
+
+`highlight` paints faces of models: `[{"object": 7, "faces": [12, 13, 14], "tone": "bad"}]`.
+`tone` is `bad` (red), `warn` (amber) or `info` (blue, the default); faces the model doesn't
+have are left out, at most 2 million in all. A highlight goes away when its model is changed
+into another shape (cut, simplified, replaced), but follows it when it is moved or turned.
+Nothing is drawn in the sliced preview.
+
 ## Commands
 
 An answer's `commands` run in order, and only those in the manifest's `commandAllowlist` (which
@@ -395,6 +452,8 @@ one step of Undo. An answer to a `selection` event may not hold commands.
 | `plugin.params.set` | `values` | Sets some of the plugin's own values in the print. |
 | `object.add` | `name`, `mesh` | Adds a model to the plate: `{"vertices": [[x, y, z], ...], "triangles": [[a, b, c], ...]}` in mm, up to 2 million triangles. |
 | `object.select` | `ids` | Selects these models (ids from `context.selection`). |
+| `object.data.set` | `id`, `data` | Keeps `data` (any JSON, at most 1 MiB) on the model for this plugin; `null` takes it away. It is saved in projects, comes back in `context.selection` and goes to a support plugin with the model. Undo takes it back. |
+| `object.rotate` | `id`, `quat` | Turns the model by the rotation `[x, y, z, w]` (a quaternion; it is normalised) and sets it down on the plate again. |
 | `plate.arrange` | | Arranges the plate. |
 | `slice.start` | | Slices the plate when nothing else is running. |
 | `toast` | `text`, `kind` | Shows a note: `kind` is `info` (default), `warn` or `bad`. |
@@ -580,7 +639,8 @@ The model is where it prints, in mm on the plate, Z up, standing on Z 0. The hea
 `levels` (the top of every layer of the print, from the first up, so supports can follow
 them), `layer_height`, `first_layer_height`, `nozzle` (of the support's tool), `line_width`,
 `plate_only`, `xy_gap` (mm) and `z_gap_layers` (the print's support settings, for a plugin
-that wants to follow them) and `data` (`null` for now). `_context` is `{"kind": "support"}`.
+that wants to follow them) and `data`: what the plugin keeps on this model with
+`object.data.set` (fins drawn by hand, for example), or `null`. `_context` is `{"kind": "support"}`.
 
 The answer is:
 
@@ -600,16 +660,29 @@ No parts means no supports for this model. Each triangle's role says how its pie
 Support and interface pieces are cut away where the model is, and interface wins where the
 two overlap. A support piece only a line or two wide gets few lines or none, since it is
 filled with the support pattern; make thin pieces part pieces. Pieces of each role are cut
-into layers like a model, so each must be closed. The header may hold `warnings`, a list of
-up to 50 texts shown under WORTH CHECKING with the model's name in front; other keys are
-ignored, so later versions can add to it.
+into layers like a model, so each must be closed. The header may hold:
+
+| Key | What | Shown |
+|---|---|---|
+| `warnings` | Up to 50 texts | Under WORTH CHECKING after slicing, and on the Support tab, with the model's name in front |
+| `report` | Up to 50 texts saying what was built ("12 fins, 3 overhangs not reached") | On the Support tab |
+| `marks` | Faces of the model handed in, each list with a tone: `[{"faces": [..], "tone": "warn"}]` | Painted on the model on the plate, as for `highlight` |
+
+Other keys are ignored, so later versions can add to it.
+
+**Before slicing**, while the plugin is the support type, HybridSlicer runs it in the
+background for every model and shows its supports on the plate in the colour of their role,
+with the marks and the report. It runs again when a model, the print settings or the plugin's
+values change, once the person lets go of a model, and the supports already shown go away
+until the new ones are there. Slicing afterwards uses the same answers.
 
 The last 16 answers are kept for the session, by the plugin file, its values and the whole
 input, so slicing again after changing something else doesn't run the plugin again. Built-in
 supports are off while a plugin builds them; painted support enforcers still get built-in
 supports. The SDKs build both forms: `@hs.support` in Python (`fn(mesh, job, params)` returning
-`hs.Supports()` with `.add(mesh, hs.SUPPORT)` and `.warn(text)`), and `support_plugin!` in
-Rust (`fn(Mesh, &SupportJob, &Params) -> Result<Supports, String>`).
+`hs.Supports()` with `.add(mesh, hs.SUPPORT)`, `.warn(text)`, `.tell(text)` for the report and
+`.mark(faces, "warn")`), and `support_plugin!` in Rust (`fn(Mesh, &SupportJob, &Params) ->
+Result<Supports, String>`, with the same `add`, `tell` and `mark`).
 `plugins/examples/pillars` is a small one in Python: square pillars under every overhang.
 `--plugin-run` with a support plugin picks it as the support type:
 `hybridslicer --plugin-run pillars.hsplugin model.stl --export out.gcode`.
