@@ -15,6 +15,10 @@
 #   variable HOSTINGER_SSH_PORT       optional, 65002 by default
 #   variable HOSTINGER_PATH           optional, domains/hybridslicer.de/public_html by default
 # While one is missing or still says CHANGE_ME, the upload is skipped with a warning.
+#
+# The upload (website/upload-ci.sh) runs in jobs of its own, up to three, each on a fresh runner:
+# Hostinger's firewall sometimes doesn't answer one runner's address at all, and another runner
+# usually gets through. A try that fails names its runner's address in a warning.
 
 name: Website
 
@@ -43,13 +47,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  build:
     # After a release build, only when it succeeded for a published release.
     if: >
       github.event_name != 'workflow_run' ||
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'release')
     runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.build.outputs.version }}
     steps:
       - name: Harden the runner
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -86,43 +92,114 @@ jobs:
           include-hidden-files: true # .htaccess
           retention-days: 14
 
-      - name: Upload to Hostinger
+  upload:
+    needs: build
+    runs-on: ubuntu-24.04
+    outputs:
+      done: ${{ steps.upload.outputs.done }}
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          sparse-checkout: website
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: website
+          path: website/dist
+
+      - name: Upload to Hostinger (try 1)
+        id: upload
+        continue-on-error: true
         env:
+          UPLOAD_TRY: "1"
+          SITE_VERSION: ${{ needs.build.outputs.version }}
           SSH_KEY: ${{ secrets.HOSTINGER_SSH_KEY }}
           KNOWN_HOSTS: ${{ secrets.HOSTINGER_KNOWN_HOSTS }}
           HOSTINGER_SSH_HOST: ${{ vars.HOSTINGER_SSH_HOST }}
           HOSTINGER_SSH_USER: ${{ vars.HOSTINGER_SSH_USER }}
           HOSTINGER_SSH_PORT: ${{ vars.HOSTINGER_SSH_PORT }}
           HOSTINGER_PATH: ${{ vars.HOSTINGER_PATH }}
-        run: |
-          set -euo pipefail
-          # Empty or still CHANGE_ME (the placeholder they were created with): build only.
-          for value in "$SSH_KEY" "$KNOWN_HOSTS" "$HOSTINGER_SSH_HOST" "$HOSTINGER_SSH_USER"; do
-            if [ -z "$value" ] || [ "$value" = CHANGE_ME ]; then
-              echo "::warning::The Hostinger secrets or variables aren't filled in yet (see the top of website.yml): the site was built but not uploaded."
-              exit 0
-            fi
-          done
-          dir="$RUNNER_TEMP/ssh"
-          install -d -m 700 "$dir"
-          printf '%s\n' "$SSH_KEY" > "$dir/key"
-          printf '%s\n' "$KNOWN_HOSTS" > "$dir/known_hosts"
-          chmod 600 "$dir/key" "$dir/known_hosts"
-          # The site built above goes up as it is (SKIP_BUILD), sent by rsync. Hostinger's SSH
-          # port sometimes doesn't answer GitHub's runners for a few minutes, so a failed upload
-          # is tried again after a wait; rsync only sends what is still missing, so a retry is safe.
-          ssh_opts="-i $dir/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$dir/known_hosts -o StrictHostKeyChecking=yes -o ConnectTimeout=30"
-          for wait in 30 60 120 0; do
-            if SKIP_BUILD=1 SSH_OPTS="$ssh_opts" website/deploy.sh; then
-              break
-            fi
-            if [ "$wait" = 0 ]; then
-              rm -rf "$dir"
-              echo "::error::The upload to Hostinger failed four times."
-              exit 1
-            fi
-            echo "::warning::The upload to Hostinger failed; trying again in $wait s."
-            sleep "$wait"
-          done
-          rm -rf "$dir"
-          echo "hybridslicer.de now shows ${{ steps.build.outputs.version }}" >> "$GITHUB_STEP_SUMMARY"
+        run: website/upload-ci.sh
+
+  upload-again:
+    needs: [build, upload]
+    if: needs.upload.outputs.done != 'true'
+    runs-on: ubuntu-24.04
+    outputs:
+      done: ${{ steps.upload.outputs.done }}
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          sparse-checkout: website
+
+      - name: Wait a little first
+        run: sleep 120
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: website
+          path: website/dist
+
+      - name: Upload to Hostinger (try 2)
+        id: upload
+        continue-on-error: true
+        env:
+          UPLOAD_TRY: "2"
+          SITE_VERSION: ${{ needs.build.outputs.version }}
+          SSH_KEY: ${{ secrets.HOSTINGER_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.HOSTINGER_KNOWN_HOSTS }}
+          HOSTINGER_SSH_HOST: ${{ vars.HOSTINGER_SSH_HOST }}
+          HOSTINGER_SSH_USER: ${{ vars.HOSTINGER_SSH_USER }}
+          HOSTINGER_SSH_PORT: ${{ vars.HOSTINGER_SSH_PORT }}
+          HOSTINGER_PATH: ${{ vars.HOSTINGER_PATH }}
+        run: website/upload-ci.sh
+
+  upload-last:
+    needs: [build, upload-again]
+    if: needs.upload-again.outputs.done != 'true'
+    runs-on: ubuntu-24.04
+    outputs:
+      done: ${{ steps.upload.outputs.done }}
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          sparse-checkout: website
+
+      - name: Wait a little first
+        run: sleep 600
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: website
+          path: website/dist
+
+      - name: Upload to Hostinger (try 3)
+        id: upload
+        env:
+          UPLOAD_TRY: "3"
+          SITE_VERSION: ${{ needs.build.outputs.version }}
+          SSH_KEY: ${{ secrets.HOSTINGER_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.HOSTINGER_KNOWN_HOSTS }}
+          HOSTINGER_SSH_HOST: ${{ vars.HOSTINGER_SSH_HOST }}
+          HOSTINGER_SSH_USER: ${{ vars.HOSTINGER_SSH_USER }}
+          HOSTINGER_SSH_PORT: ${{ vars.HOSTINGER_SSH_PORT }}
+          HOSTINGER_PATH: ${{ vars.HOSTINGER_PATH }}
+        run: website/upload-ci.sh
