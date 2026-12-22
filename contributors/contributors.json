@@ -2,21 +2,21 @@
   "schema": 1,
   "repo": "Jorgen-VikingGod/HybridSlicer",
   "branch": "main",
-  "head": "5a2561c77fefb6c98333e839f5015fe85c83c209",
-  "head_date": "2026-12-21T22:34:59+01:00",
-  "commits": 323,
+  "head": "a53312a7b39920e680a8c3537eb9b61c2208e692",
+  "head_date": "2026-12-22T07:49:04+01:00",
+  "commits": 329,
   "unattributed_commits": 0,
   "contributors": [
     {
       "login": "Jorgen-VikingGod",
-      "prs": 213,
-      "commits": 318,
-      "lines_added": 95373,
-      "lines_deleted": 8548,
+      "prs": 217,
+      "commits": 323,
+      "lines_added": 95539,
+      "lines_deleted": 8601,
       "binary_added": 68,
       "binary_deleted": 1,
       "first_commit": "2026-11-02T16:59:07Z",
-      "last_commit": "2026-12-21T21:34:36Z",
+      "last_commit": "2026-12-22T06:48:30Z",
       "real_name": "Jürgen Könnemann",
       "display_name": "Jorgen-VikingGod"
     },
@@ -32,6 +32,19 @@
       "last_commit": "2026-12-19T08:31:45Z",
       "real_name": null,
       "display_name": null
+    },
+    {
+      "login": "J-x-O",
+      "prs": 1,
+      "commits": 1,
+      "lines_added": 49,
+      "lines_deleted": 0,
+      "binary_added": 0,
+      "binary_deleted": 0,
+      "first_commit": "2026-12-22T02:22:18Z",
+      "last_commit": "2026-12-22T02:22:18Z",
+      "real_name": null,
+      "display_name": null
     }
   ],
   "models": [
@@ -39,9 +52,9 @@
       "company": "Anthropic",
       "model": "Claude Opus",
       "version": "5.5",
-      "commits": 191,
-      "lines_added": 49831,
-      "lines_deleted": 6581
+      "commits": 196,
+      "lines_added": 49997,
+      "lines_deleted": 6634
     },
     {
       "company": "Anthropic",
@@ -50,6 +63,14 @@
       "commits": 123,
       "lines_added": 23149,
       "lines_deleted": 1940
+    },
+    {
+      "company": "Anthropic",
+      "model": "Claude Code",
+      "version": "",
+      "commits": 1,
+      "lines_added": 49,
+      "lines_deleted": 0
     }
   ]
 }
