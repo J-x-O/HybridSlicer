@@ -1138,7 +1138,7 @@ impl App {
                 IslandSeverity::Minor => ui_yellow(),
                 IslandSeverity::Speck => ui_dim(),
             };
-            let text = format!("Layer {} · {:.1} mm · {:.2} mm² · x {:.0}, y {:.0}", e.layer + 1, e.z, e.area_mm2, e.x, e.y);
+            let text = format!("Layer {} · {:.1} mm · {:.2} mm² · x {:.0}, y {:.0}", e.layer + 1, e.z, e.size_mm2, e.x, e.y);
             if ui.add(egui::Button::new(RichText::new(text).small().color(color)).frame(false)).on_hover_text(crate::i18n::tr("Show this layer")).clicked() {
                 self.resin_layer = e.layer;
             }

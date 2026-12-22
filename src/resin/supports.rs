@@ -677,16 +677,37 @@ struct FreePart {
     size_mm2: f32,
 }
 
+/// The largest area, in pixels, a part reaches in the first `SIZE_MM` before it joins something
+/// else. `layer` gives the spans of any layer of the print, `step` mm apart, `count` in all.
+pub fn grown_px<L: std::ops::Deref<Target = Vec<Vec<(u32, u32)>>>>(start: usize, info: &IslandInfo, step: f32, count: usize, layer: impl Fn(usize) -> L) -> u64 {
+    let below = start.checked_sub(1).map(&layer);
+    let rows = island_rows(&layer(start), below.as_ref().map(|l| l.as_slice()), info);
+    follow_up(start, info, &rows, step, count, layer).1
+}
+
 /// Follow a part up from its first layer, `rows` from `island_rows`.
 fn free_part(scan: &IslandScan, f: &FoundIsland, rows: &[Vec<(u32, u32)>]) -> FreePart {
+    let (layers, most) = follow_up(f.layer, &f.info, rows, scan.step, scan.spans.len(), |k| &scan.spans[k]);
+    FreePart { layers, size_mm2: most as f32 * scan.cell * scan.cell }
+}
+
+/// A part's spans in each layer while it hangs free, and its largest area in them, in pixels.
+fn follow_up<L: std::ops::Deref<Target = Vec<Vec<(u32, u32)>>>>(
+    start: usize,
+    info: &IslandInfo,
+    rows: &[Vec<(u32, u32)>],
+    step: f32,
+    count: usize,
+    spans: impl Fn(usize) -> L,
+) -> (Vec<ahash::AHashSet<Span>>, u64) {
     use ahash::AHashSet;
     let touch = |a: &(u32, u32), b: &(u32, u32)| a.0 < b.1 && b.0 < a.1;
-    let top = f.info.bbox[1] as usize;
+    let top = info.bbox[1] as usize;
     let mut layers: Vec<AHashSet<Span>> = vec![rows.iter().enumerate().flat_map(|(y, r)| r.iter().map(move |s| (top + y, *s))).collect()];
-    let mut most = f.info.area_px;
-    let last = (f.layer + (SIZE_MM / scan.step).ceil() as usize).min(scan.spans.len() - 1);
-    'up: for k in f.layer + 1..=last {
-        let (layer, below) = (&scan.spans[k], &scan.spans[k - 1]);
+    let mut most = info.area_px;
+    let last = (start + (SIZE_MM / step).ceil() as usize).min(count - 1);
+    'up: for k in start + 1..=last {
+        let (layer, below) = (spans(k), spans(k - 1));
         let part = &layers[layers.len() - 1];
         // What lies on the part so far, and everything joined to that in this layer.
         let mut next: AHashSet<Span> = part.iter().flat_map(|(y, s)| layer[*y].iter().filter(move |t| touch(s, t)).map(move |t| (*y, *t))).collect();
@@ -710,7 +731,7 @@ fn free_part(scan: &IslandScan, f: &FoundIsland, rows: &[Vec<(u32, u32)>]) -> Fr
         most = most.max(next.iter().map(|(_, s)| (s.1 - s.0) as u64).sum());
         layers.push(next);
     }
-    FreePart { layers, size_mm2: most as f32 * scan.cell * scan.cell }
+    (layers, most)
 }
 
 /// `low_reach`: how far down, at least, to look for a part's lowest corner.

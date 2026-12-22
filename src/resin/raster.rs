@@ -481,7 +481,11 @@ fn add_span(ev: &mut Vec<(u32, f32)>, x0: f32, x1: f32, w: usize, lo: &mut usize
 #[derive(Clone, Debug, Default)]
 pub struct IslandInfo {
     pub bbox: [u32; 4],
+    /// Its area in the layer it starts on.
     pub area_px: u64,
+    /// The largest area it reaches while it hangs free (`supports::grown_px`); until that is
+    /// looked up, the same as `area_px`.
+    pub grown_px: u64,
     /// One pixel known to be inside the island, for naming where a problem is in tests.
     #[cfg(test)]
     pub seed: (u32, u32),
@@ -536,6 +540,7 @@ pub fn find_islands(
             let e = info[id].get_or_insert(IslandInfo {
                 bbox: [s.0, y as u32, s.1, y as u32 + 1],
                 area_px: 0,
+                grown_px: 0,
                 #[cfg(test)]
                 seed: ((s.0 + s.1) / 2, y as u32),
             });
@@ -556,8 +561,9 @@ pub fn find_islands(
     }
     let mut out = Vec::new();
     for i in 0..total {
-        if let Some(e) = info[i].take() {
+        if let Some(mut e) = info[i].take() {
             if !supported[i] {
+                e.grown_px = e.area_px;
                 out.push(e);
             }
         }
