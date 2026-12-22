@@ -95,10 +95,24 @@ fn fs_mesh(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     if (in.flags.z > 0.5) {
         facing_out = !front;
     }
+    if (!facing_out && in.flags.w > 0.5) {
+        // The far side of a see-through mark would show through its near side.
+        discard;
+    }
     if (!facing_out) {
         // Looking into the model through the cut: draw a flat solid cap.
         let cap = mix(to_linear(in.color.rgb), to_linear(g.accent.rgb), 0.55);
         return vec4<f32>(to_gamma(cap * 0.85), in.color.a);
+    }
+    if (in.flags.w > 0.5) {
+        // A mark: its own colour whatever the light, deeper underneath and
+        // yellower towards its upper edge, so its shape still reads.
+        let up = clamp((in.world.z - in.flags.x) / max(in.flags.y - in.flags.x, 0.001), 0.0, 1.0);
+        var c = mix(in.color.rgb, in.color.rgb * vec3<f32>(0.96, 1.4, 1.0) + vec3<f32>(0.0, 0.0, 0.06), smoothstep(0.35, 1.0, up));
+        if (n.z < -0.5) {
+            c = in.color.rgb * vec3<f32>(0.89, 0.75, 0.6);
+        }
+        return vec4<f32>(c, in.color.a);
     }
     var base = to_linear(in.color.rgb);
     if (in.flags.y > 0.5 && n.z < -g.clip.z) {
@@ -323,6 +337,9 @@ pub struct DrawObject {
     pub selected: bool,
     pub overhang: bool,
     pub ghost: bool,
+    /// Drawn as a mark, in a flat colour without light and shadow: the
+    /// heights of its lower and upper edge.
+    pub mark: Option<[f32; 2]>,
 }
 
 pub struct DrawList {
@@ -682,11 +699,12 @@ impl Viewport3d {
             .map(|o| InstanceRaw {
                 model: o.model.to_cols_array_2d(),
                 color: o.color,
+                // A mark has its two heights in place of the first two switches.
                 flags: [
-                    if o.selected { 1.0 } else { 0.0 },
-                    if o.overhang { 1.0 } else { 0.0 },
+                    o.mark.map_or(if o.selected { 1.0 } else { 0.0 }, |m| m[0]),
+                    o.mark.map_or(if o.overhang { 1.0 } else { 0.0 }, |m| m[1]),
                     if o.model.determinant() < 0.0 { 1.0 } else { 0.0 },
-                    0.0,
+                    if o.mark.is_some() { 1.0 } else { 0.0 },
                 ],
             })
             .collect();

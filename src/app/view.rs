@@ -1191,6 +1191,7 @@ impl App {
                             selected,
                             overhang: overhang_on,
                             ghost: false,
+                            mark: None,
                         });
                     }
                 } else {
@@ -1201,6 +1202,7 @@ impl App {
                         selected,
                         overhang: overhang_on,
                         ghost: false,
+                        mark: None,
                     });
                 }
                 if let Some(c) = &o.cavity {
@@ -1213,6 +1215,7 @@ impl App {
                             selected: false,
                             overhang: false,
                             ghost: false,
+                            mark: None,
                         });
                     }
                 }
@@ -1228,11 +1231,12 @@ impl App {
                             selected: false,
                             overhang: false,
                             ghost: false,
+                            mark: None,
                         });
                     }
                     if let Some(s) = self.supports.get(&o.id) {
                         let color = [0.56, 0.62, 0.70, 1.0];
-                        objects.push(DrawObject { mesh_id: s.mesh_id, model: Mat4::IDENTITY, color, selected: false, overhang: false, ghost: false });
+                        objects.push(DrawObject { mesh_id: s.mesh_id, model: Mat4::IDENTITY, color, selected: false, overhang: false, ghost: false, mark: None });
                         if s.raft_start < s.mesh.t.len() {
                             // Seen from below the plate the raft would hide the
                             // model's underside, which is where supports go.
@@ -1244,6 +1248,7 @@ impl App {
                                 selected: false,
                                 overhang: false,
                                 ghost: below,
+                                mark: None,
                             });
                         }
                     }
@@ -1254,21 +1259,22 @@ impl App {
             }
         }
         if !preview && self.resin() && self.tool == Tool::SupportPoint && self.show_islands {
-            // Each island that still needs a support has the model's surface
-            // over its first layers coloured, as a cap on the part: red when
-            // it needs one, yellow when small. The overhang colours stay as
-            // they are. The one the navigator shows is lighter.
+            // Each island that still needs a support has a cap around its
+            // start, in a flat colour so it stands out in the part's shadow
+            // too: red when it needs one, orange when small. The overhang
+            // colours stay as they are. The one the navigator shows is lighter.
             use crate::resin::IslandSeverity;
             for r in self.open_islands() {
                 let c = match r.spot.severity() {
-                    IslandSeverity::Critical => ISLAND_RED,
-                    IslandSeverity::Minor => ISLAND_YELLOW,
+                    IslandSeverity::Critical => MARK_RED,
+                    IslandSeverity::Minor => MARK_ORANGE,
                     IslandSeverity::Speck => CANVAS_DIM,
                 };
                 let shown = self.island_pick.is_some_and(|(id, rel)| id == r.id && rel.distance(r.rel) < 0.01);
-                let k = if shown { 1.25 } else { 1.0 };
-                let color = [(c.r() as f32 / 255.0 * k).min(1.0), (c.g() as f32 / 255.0 * k).min(1.0), (c.b() as f32 / 255.0 * k).min(1.0), 1.0];
-                objects.push(DrawObject { mesh_id: r.mesh, model: Mat4::from_translation(r.shift), color, selected: false, overhang: false, ghost: false });
+                let k = if shown { 1.2 } else { 1.0 };
+                let color = [(c.r() as f32 / 255.0 * k).min(1.0), (c.g() as f32 / 255.0 * k).min(1.0), (c.b() as f32 / 255.0 * k).min(1.0), MARK_ALPHA];
+                let mark = r.spot.cap_heights();
+                objects.push(DrawObject { mesh_id: r.mesh, model: Mat4::from_translation(r.shift), color, selected: false, overhang: false, ghost: true, mark: Some(mark) });
             }
         }
         if !preview {
@@ -1351,7 +1357,7 @@ impl App {
                 continue;
             }
             if let Some((c, k)) = self.islands.values().find_map(|c| c.mesh_ids.iter().position(|m| *m == d.mesh_id).map(|k| (c, k))) {
-                // An island's coloured surface, as loose triangles.
+                // The cap around an island's start, as loose triangles.
                 let surface = &c.spots[k].surface;
                 let mesh = Mesh { v: surface.iter().flatten().copied().collect(), t: (0..surface.len() as u32).map(|i| [i * 3, i * 3 + 1, i * 3 + 2]).collect(), ..Default::default() };
                 vp.upload_mesh(d.mesh_id, &mesh);
@@ -1401,7 +1407,12 @@ const PAINT_TAG: u64 = 1 << 62;
 /// so it can't be mistaken for a model or a painted piece.
 const HOLE_MESH: u64 = 1 << 61;
 
-/// Island colours on the dark 3D view, the same as the floating-parts list in a dark theme.
+/// The caps around islands: stronger than the panel's colours, to stand out on a model of any colour.
+const MARK_RED: Color32 = Color32::from_rgb(214, 52, 40);
+const MARK_ORANGE: Color32 = Color32::from_rgb(200, 122, 8);
+/// How solid the caps around islands are.
+const MARK_ALPHA: f32 = 0.88;
+/// Island colours in the support tool's panel, the same as the floating-parts list in a dark theme.
 const ISLAND_RED: Color32 = Color32::from_rgb(232, 84, 76);
 const ISLAND_YELLOW: Color32 = Color32::from_rgb(232, 186, 74);
 
@@ -1439,7 +1450,7 @@ impl App {
                     }
                     ui.horizontal(|ui| {
                         ui.checkbox(&mut self.show_overhang, crate::i18n::tr("Overhangs")).on_hover_text(crate::i18n::tr("Surfaces that need supports turn orange, deepening to red where they face straight down."));
-                        ui.checkbox(&mut self.show_islands, crate::i18n::tr("Islands")).on_hover_text(crate::i18n::tr("Parts that start in mid-air get a red shell around their first layers, or a yellow one when they are small. The shell goes away once a support holds the part."));
+                        ui.checkbox(&mut self.show_islands, crate::i18n::tr("Islands")).on_hover_text(crate::i18n::tr("Parts that start in mid-air get a red cap around their start, or an orange one when they are small. The cap goes away once a support holds the part."));
                     });
                     if self.show_islands {
                         ui.separator();

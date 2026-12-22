@@ -823,13 +823,14 @@ impl App {
 
     /// Show one island in the navigator and turn the camera to it, looking a
     /// little up at its underside, where the support goes. From above, the
-    /// part itself would hide its first layers.
+    /// part itself would hide its first layers. Turns to a side where the
+    /// model isn't in the way.
     pub fn go_to_island(&mut self, rows: &[IslandRow], k: usize) {
         let Some(r) = rows.get(k) else { return };
         self.island_pick = Some((r.id, r.rel));
         self.island_pos = k;
         self.camera.target = r.spot.centre();
-        self.camera.pitch = -0.2;
+        (self.camera.yaw, self.camera.pitch) = r.spot.best_view(self.camera.yaw);
         self.camera.dist = self.camera.dist.min(35.0);
     }
 

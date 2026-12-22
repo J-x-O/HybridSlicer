@@ -343,6 +343,38 @@ pub struct IslandSpot {
     /// its first `CAP_HEIGHT`, `SHELL_OUT` wider all round, standing from just
     /// below its lowest point.
     pub surface: Vec<[Vec3; 3]>,
+    /// How much of the cap shows from each of `view_turns`, 0 to 1.
+    pub clear: Vec<f32>,
+}
+
+/// The directions an island may be looked at from, as the camera's turn and
+/// tilt: all the way round, from a little below and from further below.
+pub fn view_turns() -> impl Iterator<Item = (f32, f32)> {
+    [-0.2f32, -0.5, -0.9].into_iter().flat_map(|pitch| (0..24).map(move |k| (k as f32 * std::f32::consts::TAU / 24.0, pitch)))
+}
+
+/// How much of a cap shows from each of `view_turns`, with the model in the way.
+fn cap_views(cap: &[[Vec3; 3]], bvh: &Bvh) -> Vec<f32> {
+    // As far as the camera stands back from an island, and a little more.
+    const FAR: f32 = 40.0;
+    let every = cap.len() / 60 + 1;
+    view_turns()
+        .map(|(yaw, pitch)| {
+            let to_eye = Vec3::new(pitch.cos() * yaw.sin(), -pitch.cos() * yaw.cos(), pitch.sin());
+            let (mut all, mut seen) = (0.0, 0.0);
+            for t in cap.iter().step_by(every) {
+                let size = (t[1] - t[0]).cross(t[2] - t[0]).dot(to_eye);
+                if size <= 0.0 {
+                    continue;
+                }
+                all += size;
+                if bvh.cast((t[0] + t[1] + t[2]) / 3.0, to_eye, FAR).is_none() {
+                    seen += size;
+                }
+            }
+            if all > 0.0 { seen / all } else { 0.0 }
+        })
+        .collect()
 }
 
 impl IslandSpot {
@@ -371,8 +403,31 @@ impl IslandSpot {
         }
     }
 
-    /// The middle of its first layers, for pointing the camera at it.
+    /// The lower and upper edge of its cap.
+    pub fn cap_heights(&self) -> [f32; 2] {
+        self.surface.iter().flatten().fold([f32::MAX, f32::MIN], |[lo, hi], v| [lo.min(v.z), hi.max(v.z)])
+    }
+
+    /// The camera's turn and tilt that show the cap well, turning as little
+    /// as possible from `yaw`.
+    pub fn best_view(&self, yaw: f32) -> (f32, f32) {
+        use std::f32::consts::{PI, TAU};
+        let turn = |to: f32| (to - yaw + PI).rem_euclid(TAU) - PI;
+        // Mostly clear is good enough: a small gain isn't worth a big turn.
+        let worth = |(to, pitch): (f32, f32), clear: f32| clear.min(0.9) - 0.25 * turn(to).abs() / PI - 0.15 * (-0.2 - pitch);
+        view_turns()
+            .zip(&self.clear)
+            .filter(|(_, c)| **c > 0.0)
+            .max_by(|a, b| worth(a.0, *a.1).total_cmp(&worth(b.0, *b.1)))
+            .map_or((yaw, -0.2), |((to, pitch), _)| (yaw + turn(to), pitch))
+    }
+
+    /// The middle of its cap, for pointing the camera at it.
     pub fn centre(&self) -> Vec3 {
+        if !self.surface.is_empty() {
+            let (lo, hi) = self.surface.iter().flatten().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+            return (lo + hi) * 0.5;
+        }
         let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
         for r in &self.outline {
             lo = lo.min(Vec2::new(r[0], r[1]));
@@ -390,6 +445,7 @@ pub fn island_spots(mesh: &Mesh, cell: f32, step: f32) -> Vec<IslandSpot> {
     let band = (step * FIRST_LAYERS).max(FIRST_LAYERS_MM);
     let grow = (0.3 / scan.cell).ceil().max(1.0) as u32;
     let skin = Skin::new(mesh);
+    let bvh = Bvh::new(mesh);
     scan.found
         .iter()
         .map(|f| {
@@ -401,21 +457,21 @@ pub fn island_spots(mesh: &Mesh, cell: f32, step: f32) -> Vec<IslandSpot> {
             let bottom = scan.zs[f.layer] as f32 - scan.step * 0.5;
             let z0 = f.low.z.min(bottom);
             let z1 = bottom + band;
+            let area_mm2 = f.info.area_px as f32 * scan.cell * scan.cell;
+            // A short cap, kept near the start: within the first layers a nearly
+            // flat underside can spread far, and the cap would cover all of it.
+            let top = (f.low.z + CAP_HEIGHT).max(bottom + scan.step * 2.0).min(z1);
+            let reach = (2.0 * area_mm2.sqrt()).max(CAP_REACH);
+            let surface = island_cap(&skin.patch(mesh, f.low, z0, top), f.low, reach, z0 - SHELL_OUT, top);
             IslandSpot {
                 low: f.low,
                 normal: f.normal,
-                area_mm2: f.info.area_px as f32 * scan.cell * scan.cell,
+                area_mm2,
                 outline,
                 z0,
                 z1,
-                surface: {
-                    // A short cap, kept near the start: within the first layers a nearly
-                    // flat underside can spread far, and the cap would cover all of it.
-                    let top = (f.low.z + CAP_HEIGHT).max(bottom + scan.step * 2.0).min(z1);
-                    let area = f.info.area_px as f32 * scan.cell * scan.cell;
-                    let reach = (2.0 * area.sqrt()).max(CAP_REACH);
-                    island_cap(&skin.patch(mesh, f.low, z0, top), f.low, reach, z0 - SHELL_OUT, top)
-                },
+                clear: cap_views(&surface, &bvh),
+                surface,
             }
         })
         .collect()
@@ -499,7 +555,7 @@ impl Skin {
 }
 
 /// How far the island cap stands out from the part, and below its lowest point (mm).
-const SHELL_OUT: f32 = 0.2;
+const SHELL_OUT: f32 = 0.1;
 /// How far up the part the cap reaches from its lowest point (mm).
 const CAP_HEIGHT: f32 = 0.25;
 /// How far sideways from the lowest point the cap reaches at least (mm);
@@ -2538,15 +2594,15 @@ mod tests {
     fn an_island_gets_a_cap_around_its_first_layers() {
         let spots = island_spots(&post_and_floaters(), 0.25, 0.05);
         let big = spots.iter().find(|s| (s.low.z - 10.0).abs() < 0.1).unwrap();
-        // The 2 × 3 mm block, 0.2 mm wider all round, from 0.2 mm under it to 0.25 mm up.
+        // The 2 × 3 mm block, SHELL_OUT wider all round, from as far under it to CAP_HEIGHT up.
         let (lo, hi) = cap_bounds(big);
         let top = 10.0 + CAP_HEIGHT;
-        assert!((lo - Vec3::new(19.8, 11.8, 9.8)).abs().max_element() < 0.03, "{lo:?}");
-        assert!((hi - Vec3::new(22.2, 15.2, top)).abs().max_element() < 0.03, "{hi:?}");
+        assert!((lo - (Vec3::new(20.0, 12.0, 10.0) - SHELL_OUT)).abs().max_element() < 0.03, "{lo:?}");
+        assert!((hi - Vec3::new(22.0 + SHELL_OUT, 15.0 + SHELL_OUT, top)).abs().max_element() < 0.03, "{hi:?}");
         // Closed and facing out: it holds the volume of that rounded box.
-        let footprint = 2.0 * 3.0 + 2.0 * 0.2 * (2.0 + 3.0) + std::f32::consts::PI * 0.04;
+        let footprint = 2.0 * 3.0 + 2.0 * SHELL_OUT * (2.0 + 3.0) + std::f32::consts::PI * SHELL_OUT * SHELL_OUT;
         let v = held_volume(&big.surface);
-        assert!((v - footprint * (top - 9.8)).abs() < 0.05, "{v}");
+        assert!((v - footprint * (top - 10.0 + SHELL_OUT)).abs() < 0.05, "{v}");
         // A small part starting under a wide flat underside keeps a small cap at its start.
         let at = |size: Vec3, p: Vec3| make_box(size).transformed(&Mat4::from_translation(p));
         let mut shelf = at(Vec3::new(20.0, 20.0, 2.0), Vec3::new(10.0, 10.0, 10.0));
@@ -2564,6 +2620,28 @@ mod tests {
         let r = hi.z - 8.0 + SHELL_OUT;
         assert!(((hi.x - lo.x) * 0.5 - r).abs() < 0.03 && ((hi.y - lo.y) * 0.5 - r).abs() < 0.03, "{lo:?} {hi:?} {r}");
         assert!(held_volume(&tip.surface) > 0.0);
+    }
+
+    #[test]
+    fn an_island_is_shown_from_a_side_nothing_blocks() {
+        // A block in mid-air with a tall wall in front of it.
+        let at = |size: Vec3, p: Vec3| make_box(size).transformed(&Mat4::from_translation(p));
+        let mut m = at(Vec3::new(2.0, 2.0, 4.0), Vec3::new(20.0, 20.0, 10.0));
+        m.append(&at(Vec3::new(40.0, 1.0, 30.0), Vec3::new(1.0, 14.0, 0.0)));
+        let spots = island_spots(&m, 0.25, 0.05);
+        assert_eq!(spots.len(), 1, "{spots:?}");
+        let s = &spots[0];
+        let blocked = |(yaw, pitch): (f32, f32)| {
+            let to_eye = Vec3::new(pitch.cos() * yaw.sin(), -pitch.cos() * yaw.cos(), pitch.sin());
+            Bvh::new(&m).cast(s.centre() - Vec3::Z * 0.3, to_eye, 35.0).is_some()
+        };
+        // From the front (turn 0) the wall is in the way.
+        assert!(blocked((0.0, -0.2)));
+        let view = s.best_view(0.0);
+        assert!(!blocked(view), "{view:?}");
+        // From behind nothing is, so the camera stays where it is.
+        let behind = s.best_view(std::f32::consts::PI);
+        assert!((behind.0 - std::f32::consts::PI).abs() < 0.14 && behind.1 == -0.2, "{behind:?}");
     }
 
     #[test]
