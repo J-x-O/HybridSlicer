@@ -374,7 +374,7 @@ impl App {
             .filter(|o| self.selection.contains(&o.id))
             .map(|o| {
                 let (a, b) = o.world_bounds();
-                json!({"id": o.id, "name": o.name, "size": [round(b.x - a.x), round(b.y - a.y), round(b.z - a.z)], "data": plugin.and_then(|id| o.plugin_data.get(id)).cloned().unwrap_or(Value::Null)})
+                json!({"id": o.id, "name": o.name, "size": [round(b.x - a.x), round(b.y - a.y), round(b.z - a.z)], "pose": pose_of(o), "data": plugin.and_then(|id| o.plugin_data.get(id)).cloned().unwrap_or(Value::Null)})
             })
             .collect();
         let sliced = if self.resin() { self.resin_result.is_some() } else { self.fdm_result.is_some() };
@@ -389,12 +389,21 @@ impl App {
     /// Sends an event to a plugin's `hs_event` and does what it answers.
     fn plugin_event(&mut self, ctx: &egui::Context, p: &Arc<Plugin>, card: Option<&str>, kind: &str, target: &str, value: Value) {
         let key = card.map(|c| (p.id().to_owned(), c.to_owned()));
-        let (values, state) = key.as_ref().and_then(|k| self.plugin_cards.get(k)).map(|s| (s.values.clone(), s.state.clone())).unwrap_or_default();
+        // A plate tool's events keep a state of their own while the tool is on.
+        let tool = card.is_none() && matches!(kind, "tool" | "pick" | "drag");
+        let (values, state) = if tool { (Map::new(), self.plugin_tool_state.clone()) } else { key.as_ref().and_then(|k| self.plugin_cards.get(k)).map(|s| (s.values.clone(), s.state.clone())).unwrap_or_default() };
         let given = self.plugin_uses().get(p.id()).map(|u| u.params.clone()).unwrap_or_default();
         let params = p.manifest.resolve(&given).unwrap_or_else(|_| p.manifest.resolve(&Map::new()).unwrap_or_default());
         let event = json!({"type": kind, "card": card, "target": target, "value": value, "values": values, "state": state, "params": params, "context": self.plugin_context(Some(p.id()))});
         match p.event(&event, &Default::default()) {
-            Ok(answer) => self.plugin_answer(ctx, p, key, &answer, kind != "selection"),
+            Ok(answer) => {
+                if let Some(st) = answer.get("state").filter(|_| tool) {
+                    if serde_json::to_vec(st).map_or(usize::MAX, |b| b.len()) <= items::MAX_STATE {
+                        self.plugin_tool_state = st.clone();
+                    }
+                }
+                self.plugin_answer(ctx, p, key, &answer, kind != "selection")
+            }
             Err(e) => match key {
                 Some(k) => self.plugin_cards.entry(k).or_default().failed = Some(e),
                 None => self.toast(ctx, ToastKind::Bad, e),
@@ -699,6 +708,7 @@ impl App {
             self.plugin_event(ctx, &old, None, "tool", &t.id, Value::Bool(false));
         }
         self.plugin_drag = None;
+        self.plugin_tool_state = Value::Null;
         self.tool = super::Tool::Plugin;
         let id = t.id.clone();
         self.plugin_tool = Some((Arc::clone(&p), t));
@@ -727,7 +737,7 @@ impl App {
         // Off the models, where the ray meets the plate.
         let on_plate = (ray.1.z.abs() > 1e-6).then(|| ray.0 + ray.1 * (-ray.0.z / ray.1.z)).filter(|_| -ray.0.z / ray.1.z > 0.0);
         let mut value = match hit {
-            Some((id, at, n, face)) => json!({"object": id, "point": r(at), "normal": r(n), "face": face}),
+            Some((id, at, n, face)) => json!({"object": id, "point": r(at), "normal": r(n), "face": face, "pose": self.plate().objects.iter().find(|o| o.id == id).map(pose_of), "data": self.plate().objects.iter().find(|o| o.id == id).and_then(|o| o.plugin_data.get(p.id())).cloned()}),
             None => json!({"object": null, "point": on_plate.map(r), "normal": null, "face": null}),
         };
         value["ray"] = json!({"from": r(ray.0), "dir": r(ray.1)});
@@ -854,6 +864,12 @@ impl App {
             }
         }
     }
+}
+
+/// A model's placement for plugins: its own coordinates to the plate's, as 16 numbers
+/// column by column (`[x axis, y axis, z axis, position]`, each with a 4th number).
+fn pose_of(o: &crate::scene::PlateObject) -> Vec<f64> {
+    o.matrix().to_cols_array().iter().map(|&x| (x as f64 * 1e6).round() / 1e6).collect()
 }
 
 /// The name the support preview's shapes go by in `App::plugin_shapes`; no plugin id starts
@@ -1402,6 +1418,70 @@ mod tests {
         app.fdm_process.support = crate::profiles::SupportKind::Normal;
         app.follow_support_preview(&ctx);
         assert!(!app.plugin_shapes.contains_key(SUPPORT_SHAPES) && app.support_preview.report.is_empty());
+    }
+
+
+    /// The Support fins plugin's fin tool, its real Python (events don't need its engine):
+    /// two clicks on a model keep a wall in the model's own coordinates, a Shift-click on it
+    /// takes it away again, Undo brings it back, and the object card counts and clears them.
+    #[test]
+    fn the_support_fins_tool_keeps_drawn_walls_on_the_model() {
+        if crate::plugins::process::python_version().is_err() {
+            eprintln!("no Python here; skipped");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("hs-fins-tool-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        for f in ["manifest.json", "main.py"] {
+            std::fs::copy(root.join("plugins/support-fins").join(f), dir.join(f)).unwrap();
+        }
+        std::fs::copy(root.join("plugins/sdk-python/hybridslicer_plugin.py"), dir.join("hybridslicer_plugin.py")).unwrap();
+        let p = Arc::new(Plugin::from_folder(&dir).unwrap());
+
+        let ctx = egui::Context::default();
+        let mut app = App::build(&ctx, None, super::super::StartOptions { empty: true, no_session: true, ..Default::default() });
+        app.mode = super::super::Mode::Filament;
+        app.add_shape("cube", crate::mesh::make_box(glam::Vec3::splat(20.0)));
+        app.plate_mut().objects[0].pos.x += 30.0;
+        let (id, m) = (app.plate().objects[0].id, app.plate().objects[0].matrix());
+        app.plugins.plugins.push(Arc::clone(&p));
+        app.use_plugin_tool(&ctx, Arc::clone(&p), p.manifest.contributes.tools[0].clone());
+        let (a, b) = (glam::Vec3::new(-6.0, 1.0, 20.0), glam::Vec3::new(6.0, 1.0, 20.0));
+        let ray = (glam::Vec3::new(0.0, 0.0, 100.0), -glam::Vec3::Z);
+        let click = |app: &mut App, local: glam::Vec3, shift: bool| {
+            let hit = Some((id, m.transform_point3(local), glam::Vec3::Z, 0usize));
+            app.plugin_tool_event(&ctx, "pick", None, hit, ray, egui::Modifiers { shift, ..Default::default() });
+        };
+        click(&mut app, a, false);
+        let s = &app.plugin_shapes[p.id()];
+        assert_eq!((s.overlay.points.len(), s.overlay.labels.len()), (1, 1), "the start is shown");
+        assert!(app.plugin_tool_state.get("start").is_some());
+        click(&mut app, b, false);
+        let walls = app.plate().objects[0].plugin_data[p.id()]["walls"].clone();
+        let got: Vec<Vec<Vec<f64>>> = serde_json::from_value(walls).unwrap();
+        assert_eq!(got.len(), 1);
+        for (end, want) in got[0].iter().zip([a, b]) {
+            assert!((0..3).all(|k| (end[k] - want[k] as f64).abs() < 1e-3), "{end:?} isn't {want:?} in the model's coordinates");
+        }
+        assert!(app.plugin_tool_state.is_null(), "the next click starts a new wall");
+
+        // The object card counts the wall and clears it.
+        app.selection = vec![id];
+        app.plugin_event(&ctx, &p, Some("drawn"), "open", "", Value::Null);
+        let shown = format!("{:?}", app.plugin_cards[&(p.id().to_owned(), "drawn".to_owned())].items);
+        assert!(shown.contains("One wall drawn by hand on cube."), "{shown}");
+
+        // A Shift-click near it takes it away; Undo brings it back.
+        click(&mut app, glam::Vec3::new(0.5, 2.0, 20.0), true);
+        assert!(!app.plate().objects[0].plugin_data.contains_key(p.id()));
+        app.do_undo();
+        assert!(app.plate().objects[0].plugin_data.contains_key(p.id()));
+        app.plugin_event(&ctx, &p, Some("drawn"), "click", "clear", Value::Null);
+        assert!(!app.plate().objects[0].plugin_data.contains_key(p.id()));
+        crate::plugins::process::stop(&p.hash);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
 }

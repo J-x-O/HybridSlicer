@@ -42,6 +42,16 @@ settings as gathered in the Open Resin Alliance's Siraya Tech plugin for DragonF
 (https://github.com/Open-Resin-Alliance/df-plugin-sirayatech, MIT License, Copyright (c) 2026
 Open Resin Alliance), converted by scripts/siraya-resins.py.
 
+The Support fins plugin (plugins/support-fins) runs the fin engine of Support Fins by gittrahan
+(https://github.com/gittrahan/support-fins, MIT License, Copyright (c) 2026 gittrahan), unchanged:
+its packages hold the engine bundle, settings list and Python host from that project's release
+v1.0.20, with mini-racer (ISC License, Copyright (c) 2018, Sqreen), V8 (BSD 3-Clause License, the
+V8 project authors), ICU data (Unicode License V3) and, inside the engine bundle, Clipper (Boost
+Software License 1.0, Angus Johnson; JavaScript version by Timo) and JSBN (MIT-style license,
+Copyright (c) 2003-2005 Tom Wu). The license texts are in
+plugins/support-fins/licenses/ and in each package. The plugin's German texts are from Support
+Fins' website. None of this is in HybridSlicer itself; it comes with the plugin.
+
 The website in website/ uses the fonts IBM Plex Sans and IBM Plex Mono (Copyright © 2017 IBM Corp.,
 with Reserved Font Name "Plex") and Archivo (Copyright 2020 The Archivo Project Authors,
 https://github.com/Omnibus-Type/Archivo), all under the SIL Open Font License 1.1; the license is

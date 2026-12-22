@@ -3066,3 +3066,40 @@ fn layer_plugins_change_only_what_they_name() {
     let u = plastic_by_type(&upper.gcode)["Sparse infill"];
     assert!(u > b["Sparse infill"] * 1.1 && u < infill * 0.95, "only the upper layers change: {u} between {} and {infill}", b["Sparse infill"]);
 }
+
+/// The Support fins plugin with its real engine (V8 from upstream's release, so it needs the
+/// network the first time: `cargo test -- --ignored live_support_fins`). Under a T the fins
+/// stand below both arms and print as part of the model, its report counts them, the faces
+/// they hold are marked, and a wall drawn by hand under one arm is built too.
+#[test]
+#[ignore]
+fn live_support_fins_hold_up_a_tee() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("plugins/support-fins");
+    let built = std::process::Command::new("python3").arg(root.join("build.py")).output().expect("python3");
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let file = std::fs::read_dir(root.join("target")).unwrap().filter_map(|e| e.ok()).map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x == "hsplugin")).unwrap();
+    let plugin = std::sync::Arc::new(crate::plugins::Plugin::from_file(&file).unwrap());
+    let params = plugin.manifest.resolve(&serde_json::Map::new()).unwrap();
+    let step = crate::plugins::Step { plugin, params };
+    let mut tee = make_box(Vec3::new(40.0, 10.0, 5.0)).transformed(&Mat4::from_translation(Vec3::new(0.0, 0.0, 20.0)));
+    tee.append(&make_box(Vec3::new(10.0, 10.0, 20.0)).transformed(&Mat4::from_translation(Vec3::new(15.0, 0.0, 0.0))));
+    let mut p = FdmProcess::default();
+    p.support = SupportKind::Plugin;
+    p.support_plugin = step.plugin.id().to_string();
+    let mut j = job(centered(tee), p);
+    let r = slice_with(&j, std::slice::from_ref(&step), &Progress::default()).unwrap();
+    // The T spans x 90..130 at 20..25 mm on a stem at x 105..115.
+    let walls_off_stem: Vec<_> = r.segs.iter().filter(|s| (s.feature == Feature::OuterWall as u32 || s.feature == Feature::InnerWall as u32) && s.a[2] < 19.5 && !(104.0..116.0).contains(&s.a[0])).collect();
+    assert!(walls_off_stem.len() > 100, "no fins under the arms");
+    assert!(walls_off_stem.iter().all(|s| (89.0..131.0).contains(&s.a[0]) && (89.0..101.0).contains(&s.a[1])), "a fin outside the arms");
+    assert!(walls_off_stem.iter().any(|s| s.a[0] < 100.0) && walls_off_stem.iter().any(|s| s.a[0] > 120.0), "fins under one arm only");
+    let a = plugin_support_answers(&j, &step, &Progress::default()).unwrap()[0].clone().unwrap();
+    assert!(a.report[0].contains("wall"), "{:?}", a.report);
+    assert!(a.marks.iter().any(|(faces, _)| !faces.is_empty()));
+
+    // A wall drawn by hand along the right arm's underside.
+    j.objects[0].plugin_data.insert(step.plugin.id().to_string(), serde_json::json!({"walls": [[[125.0, 92.0, 20.0], [125.0, 98.0, 20.0]]]}));
+    let a = plugin_support_answers(&j, &step, &Progress::default()).unwrap()[0].clone().unwrap();
+    crate::plugins::process::stop(&step.plugin.hash);
+    assert!(a.report.iter().any(|l| l == "1 of 1 walls drawn by hand"), "{:?} {:?}", a.report, a.warnings);
+}

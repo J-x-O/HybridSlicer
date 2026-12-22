@@ -84,7 +84,7 @@ pub struct Setting {
 }
 
 /// The input for one model.
-pub fn input(index: usize, name: &str, mesh: &Mesh, s: &Setting, data: &Value) -> Vec<u8> {
+pub fn input(index: usize, name: &str, mesh: &Mesh, pose: glam::Mat4, s: &Setting, data: &Value) -> Vec<u8> {
     let r = |x: f64| (x * 1e5).round() / 1e5;
     let header = serde_json::json!({
         "object": {"index": index, "name": name, "triangles": mesh.t.len()},
@@ -99,6 +99,7 @@ pub fn input(index: usize, name: &str, mesh: &Mesh, s: &Setting, data: &Value) -
         "xy_gap": r(s.xy_gap),
         "z_gap_layers": s.z_gap_layers,
         "data": data,
+        "pose": pose.to_cols_array().iter().map(|&x| r(x as f64)).collect::<Vec<_>>(),
     });
     let model = super::mesh::encode(mesh);
     super::export::container_with(INPUT_MAGIC, &header, &[&model])

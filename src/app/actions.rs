@@ -1709,6 +1709,7 @@ pub(super) fn job_object(o: &PlateObject) -> JobObject {
         paint_depth: o.paint_depth,
         marks: o.marks.clone().filter(|p| p.len() == o.mesh.t.len()),
         plugin_data: o.plugin_data.clone(),
+        pose: o.matrix(),
         ..Default::default()
     }
 }

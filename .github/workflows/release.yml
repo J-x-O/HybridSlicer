@@ -1,6 +1,7 @@
 # Builds installers for every platform when a release is published on GitHub,
 # and attaches them to that release:
-#   Windows .msi, macOS .dmg (Apple silicon and Intel), Linux .deb and .AppImage
+#   Windows .msi, macOS .dmg (Apple silicon and Intel), Linux .deb and .AppImage,
+#   and the Support fins plugin for each system (.hsplugin)
 #
 # It can also be started by hand from the Actions tab ("Run workflow"); then
 # the installers are kept as downloadable build artifacts instead.
@@ -388,6 +389,36 @@ jobs:
           # Each file once: gh uploads in parallel, and two uploads of one name with --clobber
           # delete each other (SHA256SUMS.txt.asc matched both SHA256SUMS.txt* and *.asc).
           gh release upload "$GITHUB_REF_NAME" dist/SHA256SUMS.txt dist/*.asc --clobber --repo "$GITHUB_REPOSITORY"
+
+  # The Support fins plugin, one package for each system (plugins/support-fins). Nothing is
+  # compiled: build.py takes the engine and V8 from Support Fins' own release, checked by
+  # SHA-256, and packs them with the plugin.
+  support-fins:
+    name: Support fins plugin packages
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Pack them
+        run: python3 plugins/support-fins/build.py all
+
+      - name: Keep them with this run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: support-fins
+          path: plugins/support-fins/target/*.hsplugin
+          if-no-files-found: error
+
+      - name: Attach them to the release
+        if: github.event_name == 'release' || github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" plugins/support-fins/target/*.hsplugin --clobber --repo "$GITHUB_REPOSITORY"
 
   # Starts the AppImage the way the AppImage catalogue (appimage.github.io) tests it: a
   # fresh Ubuntu 22.04 without our build libraries, a small virtual screen with no graphics
