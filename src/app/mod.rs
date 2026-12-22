@@ -413,6 +413,8 @@ pub struct App {
     pub plugin_shapes: std::collections::BTreeMap<String, plugins::PluginShapes>,
     /// While a plugin tool drags: when the last `move` went out.
     pub plugin_drag: Option<f64>,
+    /// What the plate tool that is on asked to keep (`state` in its answers).
+    pub plugin_tool_state: serde_json::Value,
     /// The support plugin's supports shown on the plate before slicing.
     pub support_preview: plugins::SupportPreview,
     /// A model plugin asking for its values, and the values each one ran with last.
@@ -649,6 +651,7 @@ impl App {
             plugin_tool: None,
             plugin_shapes: Default::default(),
             plugin_drag: None,
+            plugin_tool_state: serde_json::Value::Null,
             support_preview: Default::default(),
             model_run: None,
             plugin_values: Default::default(),

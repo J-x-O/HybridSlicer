@@ -1,0 +1,331 @@
+{
+  "$schema": "../../docs/plugin-manifest.schema.json",
+  "abi": 1,
+  "api": 1,
+  "id": "org.hybridslicer.support-fins",
+  "name": "Support fins",
+  "version": "1.0.0",
+  "author": "gittrahan (Support Fins engine, MIT), HybridSlicer",
+  "description": "Thin walls under each overhang that grip the part with one-layer tines and snap off clean. The fin engine is Support Fins by gittrahan (printfins.com), unchanged.",
+  "kind": "support",
+  "printer": "fdm",
+  "runtime": {
+    "type": "python",
+    "entry": "main.py",
+    "python": ">=3.8"
+  },
+  "time": 900,
+  "permissions": [
+    "progress",
+    "ui.card",
+    "ui.tool",
+    "commands"
+  ],
+  "commandAllowlist": [
+    "object.data.set"
+  ],
+  "params": {
+    "mode": {
+      "type": "choice",
+      "label": "Placement mode",
+      "options": [
+        "Auto",
+        "Full coverage",
+        "Only drawn walls"
+      ],
+      "default": "Auto",
+      "tip": "Auto: long fins down each overhang about 9 mm apart (Wide-face coverage sets the spacing), arcs along rings and spokes under domes, with wedges and short walls where those can't reach. Full coverage: a wall under each overhang region, then walls under every overhang still bare -- more walls and plastic, every reachable overhang held. Only drawn walls: no fins of its own, only the walls drawn with the fin tool on the plate."
+    },
+    "threshold": {
+      "type": "number",
+      "label": "Overhang",
+      "default": 45,
+      "min": 30,
+      "max": 70,
+      "unit": "°",
+      "tip": "Surface angle from the plate below which a face needs support."
+    },
+    "coverage": {
+      "type": "number",
+      "label": "Wide-face coverage",
+      "default": 50.0,
+      "min": 0,
+      "max": 100,
+      "unit": "%",
+      "tip": "How far apart Auto lays its fins: about 9 mm in the middle, 12 mm all the way LEFT (fewer fins, less plastic), 6 mm all the way RIGHT (more support). The readout says what a sparse setting leaves bare."
+    },
+    "plate_only": {
+      "type": "bool",
+      "label": "Plate only",
+      "default": false,
+      "tip": "Stand every support on the build plate, never on the part itself. An overhang with part under it is left unsupported, and the readout says how many."
+    },
+    "tines": {
+      "type": "bool",
+      "label": "Tines",
+      "default": true,
+      "tip": "Tines fuse the support to the part so it grips instead of just propping. Off = plain breakaway wall."
+    },
+    "tine_grip": {
+      "type": "number",
+      "label": "Tine grip",
+      "default": 0,
+      "min": 0,
+      "max": 100,
+      "unit": "%",
+      "tip": "How tightly to space the grip tines. Light = fewest marks (default), a per-wall floor keeps grip; Firm = dense comb / max grip for a tippy or tall part."
+    },
+    "gap": {
+      "type": "number",
+      "label": "Support gap",
+      "default": 0.2,
+      "min": 0.1,
+      "max": 0.4,
+      "unit": "mm",
+      "tip": "Clearance between a support top and the part. Bigger = cleaner surface / easier removal; too big stops holding the overhang. Default 0.2mm."
+    },
+    "side_clearance": {
+      "type": "number",
+      "label": "Side clearance",
+      "default": 0.35,
+      "min": 0.2,
+      "max": 1,
+      "unit": "mm",
+      "tip": "Clearance beside a support wall's wide faces. Its narrow ends are trimmed automatically. Minimum 0.2 mm: a closer wall would fuse to the part. Default 0.35 mm.",
+      "advanced": true
+    },
+    "bottom_gap": {
+      "type": "number",
+      "label": "Bottom gap",
+      "default": 0.2,
+      "min": 0,
+      "max": 0.4,
+      "unit": "mm",
+      "tip": "Gap between an FDM support and the model below it. Does not lift feet off the build plate. Zero welds the contact; larger gaps can weaken support. Default 0.2 mm.",
+      "advanced": true
+    },
+    "line_anchors": {
+      "type": "bool",
+      "label": "Line anchors",
+      "default": false,
+      "tip": "Add short line contacts below FDM supports standing on the model. Requires a positive bottom gap; if no safe contact fits, the ordinary gap-only wall is retained and reported. Contacts may leave marks. Slice and print-test before use.",
+      "advanced": true
+    },
+    "bed_pad": {
+      "type": "choice",
+      "label": "Bed pad",
+      "options": [
+        "Off",
+        "Auto",
+        "Light",
+        "Sure hold"
+      ],
+      "default": "Auto",
+      "tip": "A tilted part rests on an edge and peels off the plate without a pad. Auto: Light, or Sure hold when the part meets the plate on a point or a small round foot. Light: one layer, 0.12mm off the part, peels off like a brim. Sure hold: thicker and tacked into the part, holds harder but is harder to remove."
+    },
+    "sway": {
+      "type": "bool",
+      "label": "Sway braces",
+      "default": false,
+      "tip": "Stand tapered buttress ribs against the upright sides of a tall part, tied on with tines all the way up, so it doesn't drift or wobble as it grows."
+    },
+    "sway_grip_from": {
+      "type": "number",
+      "label": "Brace grip from",
+      "default": 0,
+      "min": 0,
+      "max": 2000,
+      "unit": "mm",
+      "tip": "Height the brace tines start at. 0 = grip the whole height; raise it to tie on only above where the part starts to move.",
+      "advanced": true
+    },
+    "sway_tine_spacing": {
+      "type": "number",
+      "label": "Brace tine spacing",
+      "default": 6,
+      "min": 2,
+      "max": 30,
+      "unit": "mm",
+      "tip": "Vertical distance between brace tines. Smaller = held tighter, more marks on the side. Default 6mm.",
+      "advanced": true
+    },
+    "sway_depth": {
+      "type": "number",
+      "label": "Brace depth",
+      "default": 15.0,
+      "min": 5.0,
+      "max": 50.0,
+      "unit": "%",
+      "tip": "How far the brace reaches out at the bed, as a share of its height. Deeper = stiffer, more plastic. Default 15%."
+    },
+    "cutouts": {
+      "type": "choice",
+      "label": "Cutouts",
+      "options": [
+        "None",
+        "Diamond",
+        "Triangle",
+        "Arch",
+        "Lattice",
+        "Honeycomb"
+      ],
+      "default": "None",
+      "tip": "Cut holes through tall breakaway walls to save filament. The top edge that holds the part, the foot, and the wall's ends stay solid, and every hole has a pointed roof so it prints without bridging. Short walls stay solid."
+    },
+    "separate_walls": {
+      "type": "choice",
+      "label": "Separate walls",
+      "options": [
+        "Auto",
+        "On",
+        "Off"
+      ],
+      "default": "Auto",
+      "tip": "Keep Full coverage fill walls from crossing other walls or sharing their bases: a resin print cures joined walls into one block that won't break away. Auto turns it on for Vertical (resin) tines and off for Horizontal (FDM), as the site does. Can leave more overhang unsupported; thin ties between tall walls stay, since they snap.",
+      "advanced": true
+    },
+    "long_walls": {
+      "type": "bool",
+      "label": "Long walls",
+      "default": true,
+      "tip": "Full coverage lays rows of long walls along the part's length first, the way you'd draw them by hand, then fills what they miss. Holds more of the overhang and uses more plastic. Untick for short walls under each overhang patch.",
+      "advanced": true
+    }
+  },
+  "translations": {
+    "de": {
+      "SUPPORT FINS": "STÜTZFINNEN",
+      "Placement mode": "Platzierung",
+      "Auto": "Auto",
+      "Full coverage": "Volle Abdeckung",
+      "Only drawn walls": "Nur gezeichnete Wände",
+      "Only drawn walls: no fins of its own, only the walls drawn with the fin tool on the plate.": "Nur gezeichnete Wände: keine eigenen Finnen, nur die Wände, die mit dem Finnen-Werkzeug auf der Platte gezeichnet wurden.",
+      "Overhang": "Überhang",
+      "Surface angle from the plate below which a face needs support.": "Winkel zur Druckplatte, ab dem eine Fläche gestützt werden muss.",
+      "Wide-face coverage": "Flächenabdeckung",
+      "How far apart Auto lays its fins: about 9 mm in the middle, 12 mm all the way LEFT (fewer fins, less plastic), 6 mm all the way RIGHT (more support). The readout says what a sparse setting leaves bare.": "Wie weit Auto seine Finnen auseinander setzt: etwa 9 mm in der Mitte, 12 mm ganz LINKS (weniger Finnen, weniger Material), 6 mm ganz RECHTS (mehr Stütze). Die Anzeige sagt, was eine lockere Einstellung ungestützt lässt.",
+      "Plate only": "Nur Druckplatte",
+      "Stand every support on the build plate, never on the part itself. An overhang with part under it is left unsupported, and the readout says how many.": "Jede Stütze steht auf der Druckplatte, nie auf dem Bauteil selbst. Ein Überhang mit Bauteil darunter bleibt ungestützt, und die Anzeige nennt, wie viele.",
+      "TINES": "HALTEZACKEN",
+      "Tines": "Haltezacken (Tines)",
+      "Tines fuse the support to the part so it grips instead of just propping. Off = plain breakaway wall.": "Haltezacken verbinden die Stütze mit dem Bauteil, damit sie greift, statt nur zu stützen. Aus = einfache Stützwand.",
+      "Tine grip": "Haltezacken-Dichte",
+      "How tightly to space the grip tines. Light = fewest marks (default), a per-wall floor keeps grip; Firm = dense comb / max grip for a tippy or tall part.": "Abstand der Haltezacken. Leicht = minimale Abdrücke (Standard); Fest = dichte Zacken für maximalen Halt bei kippligen oder hohen Bauteilen.",
+      "CLEARANCES": "ABSTÄNDE",
+      "Support gap": "Stützenabstand",
+      "Clearance between a support top and the part. Bigger = cleaner surface / easier removal; too big stops holding the overhang. Default 0.2mm.": "Abstand zwischen Stützenoberkante und Bauteil. Größer = sauberere Oberfläche / leichteres Entfernen; zu groß stützt den Überhang nicht mehr ab. Standard 0,2 mm.",
+      "Side clearance": "Seitlicher Abstand",
+      "Clearance beside a support wall's wide faces. Its narrow ends are trimmed automatically. Minimum 0.2 mm: a closer wall would fuse to the part. Default 0.35 mm.": "Abstand neben den breiten Seiten einer Stützwand. Die schmalen Enden werden automatisch gekürzt. Mindestens 0,2 mm: Eine nähere Wand würde mit dem Bauteil verschmelzen. Standard: 0,35 mm.",
+      "Bottom gap": "Unterer Abstand",
+      "Gap between an FDM support and the model below it. Does not lift feet off the build plate. Zero welds the contact; larger gaps can weaken support. Default 0.2 mm.": "Abstand zwischen einer FDM-Stütze und dem darunterliegenden Modell. Hebt Füße nicht vom Druckbett ab. Null verschweißt den Kontakt; größere Abstände können die Stütze schwächen. Standard: 0,2 mm.",
+      "Line anchors": "Linienkontakte",
+      "Add short line contacts below FDM supports standing on the model. Requires a positive bottom gap; if no safe contact fits, the ordinary gap-only wall is retained and reported. Contacts may leave marks. Slice and print-test before use.": "Kurze Linienkontakte unter FDM-Stützen auf dem Modell hinzufügen. Erfordert einen positiven unteren Abstand; passt kein sicherer Kontakt, bleibt die normale Wand mit Abstand erhalten und dies wird gemeldet. Kontakte können Spuren hinterlassen. Vor Verwendung slicen und probedrucken.",
+      "Bed pad": "Stützfuß (Pad)",
+      "Off": "Aus",
+      "Light": "Leicht",
+      "Sure hold": "Sicherer Halt",
+      "SWAY BRACES": "STÜTZRIPPEN",
+      "Sway braces": "Stützrippen (Sway Braces)",
+      "Brace grip from": "Rippen-Eingriff ab",
+      "Height the brace tines start at. 0 = grip the whole height; raise it to tie on only above where the part starts to move.": "Höhe, ab der die Rippenzacken greifen. 0 = über die gesamte Höhe; erhöhen, um erst ab dem wackeligen Bereich anzusetzen.",
+      "Brace tine spacing": "Rippen-Zackenabstand",
+      "Vertical distance between brace tines. Smaller = held tighter, more marks on the side. Default 6mm.": "Vertikaler Abstand zwischen den Rippenzacken. Kleiner = festerer Halt, aber mehr Kontaktpunkte. Standard 6 mm.",
+      "Brace depth": "Rippen-Tiefe",
+      "WALLS": "WÄNDE",
+      "Cutouts": "Aussparungen",
+      "Cut holes through tall breakaway walls to save filament. The top edge that holds the part, the foot, and the wall's ends stay solid, and every hole has a pointed roof so it prints without bridging. Short walls stay solid.": "Aussparungen in hohen Stützwänden sparen Filament. Oberkante, Fuß und Enden bleiben massiv; jede Öffnung ist spitz zulaufend, um Brücken zu vermeiden.",
+      "None": "Keine",
+      "Diamond": "Raute",
+      "Triangle": "Dreieck",
+      "Arch": "Bogen",
+      "Lattice": "Gitter",
+      "Honeycomb": "Waben",
+      "Separate walls": "Getrennte Wände",
+      "On": "An",
+      "Long walls": "Lange Wände",
+      "Full coverage lays rows of long walls along the part's length first, the way you'd draw them by hand, then fills what they miss. Holds more of the overhang and uses more plastic. Untick for short walls under each overhang patch.": "Full Coverage legt zuerst Reihen langer Wände entlang des Bauteils, so wie Sie sie von Hand zeichnen würden, und füllt dann, was sie verfehlen. Hält mehr vom Überhang und braucht mehr Kunststoff. Deaktivieren für kurze Wände unter jedem Überhangbereich.",
+      "DRAWN WALLS": "GEZEICHNETE WÄNDE",
+      "Remove drawn walls": "Gezeichnete Wände entfernen",
+      "Support fins": "Stützfinnen",
+      "Thin walls under each overhang that grip the part with one-layer tines and snap off clean. The fin engine is Support Fins by gittrahan (printfins.com), unchanged.": "Dünne Wände unter jedem Überhang, die das Teil mit einschichtigen Haltezacken greifen und sich sauber abbrechen lassen. Die Finnen berechnet Support Fins von gittrahan (printfins.com), unverändert.",
+      "Draw a fin: click where it starts on the model, then where it ends": "Finne zeichnen: klicke, wo sie auf dem Modell beginnt, dann wo sie endet"
+    }
+  },
+  "contributes": {
+    "cards": [
+      {
+        "id": "support-fins",
+        "title": "SUPPORT FINS",
+        "where": "settings",
+        "printer": "fdm",
+        "params": [
+          "mode",
+          "threshold",
+          "coverage",
+          "plate_only"
+        ]
+      },
+      {
+        "id": "tines",
+        "title": "TINES",
+        "where": "settings",
+        "printer": "fdm",
+        "params": [
+          "tines",
+          "tine_grip"
+        ]
+      },
+      {
+        "id": "clearances",
+        "title": "CLEARANCES",
+        "where": "settings",
+        "printer": "fdm",
+        "params": [
+          "gap",
+          "side_clearance",
+          "bottom_gap",
+          "line_anchors",
+          "bed_pad"
+        ]
+      },
+      {
+        "id": "sway-braces",
+        "title": "SWAY BRACES",
+        "where": "settings",
+        "printer": "fdm",
+        "params": [
+          "sway",
+          "sway_grip_from",
+          "sway_tine_spacing",
+          "sway_depth"
+        ]
+      },
+      {
+        "id": "walls",
+        "title": "WALLS",
+        "where": "settings",
+        "printer": "fdm",
+        "params": [
+          "cutouts",
+          "separate_walls",
+          "long_walls"
+        ]
+      },
+      {
+        "id": "drawn",
+        "title": "DRAWN WALLS",
+        "where": "object",
+        "printer": "fdm",
+        "dynamic": true,
+        "selection": true
+      }
+    ],
+    "tools": [
+      {
+        "id": "draw",
+        "icon": "support",
+        "tip": "Draw a fin: click where it starts on the model, then where it ends"
+      }
+    ]
+  }
+}

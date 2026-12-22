@@ -188,7 +188,9 @@ const QUEUED_FRAMES: usize = 256;
 /// The longest line of its error output the log keeps; the rest of the line is skipped.
 const MAX_LOG_LINE: usize = 1024;
 
-/// One plugin's program, as calls see it: one call at a time.
+/// One plugin's program, as calls see it: one call at a time. Each plugin has two: one for
+/// its work and one for its events, so a card or a plate tool answers while a long run (a
+/// support build in the background) keeps the other busy.
 #[derive(Default)]
 struct Slot {
     running: Mutex<Option<Running>>,
@@ -205,10 +207,18 @@ fn slot(hash: &str) -> Arc<Slot> {
     Arc::clone(slots().lock().unwrap_or_else(|e| e.into_inner()).entry(hash.to_owned()).or_default())
 }
 
-/// Ends the program of the plugin with this hash, if one is running (it was removed or replaced).
+/// The slot of a plugin's events, beside the one of its work.
+fn events_key(hash: &str) -> String {
+    format!("{hash}#events")
+}
+
+/// Ends the programs of the plugin with this hash, if they run (it was removed or replaced).
 pub fn stop(hash: &str) {
-    let s = slots().lock().unwrap_or_else(|e| e.into_inner()).remove(hash);
-    if let Some(s) = s {
+    let gone: Vec<Arc<Slot>> = {
+        let mut all = slots().lock().unwrap_or_else(|e| e.into_inner());
+        [all.remove(hash), all.remove(&events_key(hash))].into_iter().flatten().collect()
+    };
+    for s in gone {
         end(&s);
     }
 }
@@ -395,7 +405,10 @@ pub fn call(spec: &Spec, req: Request<'_>, time: Duration, output: usize, hooks:
         Some(t) if time >= Duration::from_secs(300) => Duration::from_secs(t).max(time),
         _ => time,
     };
-    let s = slot(&spec.hash);
+    let s = slot(&match req {
+        Request::Run { .. } => spec.hash.clone(),
+        Request::Event(_) => events_key(&spec.hash),
+    });
     let mut guard = s.running.lock().unwrap_or_else(|e| e.into_inner());
     let alive = guard.as_ref().is_some_and(|r| r.child.lock().unwrap_or_else(|e| e.into_inner()).try_wait().ok().flatten().is_none());
     if !alive {

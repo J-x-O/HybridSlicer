@@ -10,6 +10,8 @@ use std::sync::Arc;
 
 pub const WEBSITE: &str = "https://hybridslicer.de";
 pub const SOURCE: &str = "https://github.com/Jorgen-VikingGod/HybridSlicer";
+/// Support Fins, whose engine the Support fins plugin (plugins/support-fins) runs.
+const SUPPORT_FINS: &str = "https://github.com/gittrahan/support-fins";
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -92,7 +94,12 @@ fn info(gpu: &str) -> AboutInfo {
         crate::i18n::tr("Settings folder: {path}").replace("{path}", &crate::profiles::config_dir().display().to_string()),
     ];
     let mut info = AboutInfo::new("HybridSlicer", crate::i18n::tr("A hybrid slicer for filament (FDM) and resin printers.").to_string(), env!("CARGO_PKG_VERSION"))
-        .links([AboutLink::new(crate::i18n::tr("HybridSlicer website").to_string(), WEBSITE), AboutLink::new(crate::i18n::tr("Source code on GitHub").to_string(), SOURCE)])
+        .links([
+            AboutLink::new(crate::i18n::tr("HybridSlicer website").to_string(), WEBSITE),
+            AboutLink::new(crate::i18n::tr("Source code on GitHub").to_string(), SOURCE),
+            // The Support fins plugin runs gittrahan's engine.
+            AboutLink::new(crate::i18n::tr("Support Fins by gittrahan").to_string(), SUPPORT_FINS),
+        ])
         .built_with(facts.join("\n"));
     if let Some(image) = icon() {
         info = info.icon(image);

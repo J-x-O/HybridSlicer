@@ -168,6 +168,12 @@ The program answers `hello` with `ready` within 60 s, then each `run` and `event
 requests; the host answers settings requests at once. `cancel` asks it to stop the call with
 that `id` (answer with `error`). When its standard input closes, HybridSlicer has gone: exit.
 
+HybridSlicer starts a plugin's program when it is first needed and keeps it running. It
+starts **two copies**: one gets the `run` calls, the other the `event`s, so a card or a plate
+tool answers at once while a long run (supports built in the background) keeps the first
+busy. They share nothing but the plugin's settings: keep what an event must know in the
+event's `state` or on the model (`object.data.set`), not in the program's memory.
+
 ### Writing one
 
 - **Python:** copy `plugins/template-python/` and `plugins/sdk-python/hybridslicer_plugin.py`
@@ -270,7 +276,7 @@ ones a schema can't make, such as a card naming a param the manifest doesn't lis
 | `params` | The values it takes, in the order the rows show. |
 | `contributes` | Cards, menu items and toolbar buttons. |
 | `permissions` | What it may do beyond its own work: `progress`, `settings`, `commands`, `ui.card`, `ui.menu`, `ui.toolbar`, `ui.tool`. |
-| `commandAllowlist` | The app commands it may run (needs `commands`): `setting.set`, `plugin.params.set`, `object.add`, `object.select`, `plate.arrange`, `slice.start`, `toast`, `ui.open`. |
+| `commandAllowlist` | The app commands it may run (needs `commands`): `setting.set`, `plugin.params.set`, `object.add`, `object.select`, `object.data.set`, `object.rotate`, `plate.arrange`, `slice.start`, `toast`, `ui.open`. |
 | `extensions` | For `exporter`: the file name endings it writes, without the dot (letters and digits). |
 | `printer` | For `exporter`: `fdm` or `resin`, the print it writes. For `support`: `fdm`. |
 | `translations` | Its own text in `de`, `fr` and `es`, keyed by the English text. |
@@ -358,7 +364,7 @@ waits, so answer quickly. The event is JSON:
 | `values` | Every field of the card as the person left it. |
 | `state` | What the card's last answer asked to keep (`null` at first). |
 | `params` | The plugin's values in the current print, checked. |
-| `context` | What is on the plate: printer kind, `prepare` or `preview`, the selected models with their size in mm and `data` (what this plugin keeps on each, see `object.data.set`), the number of models, and whether there is a sliced result. |
+| `context` | What is on the plate: printer kind, `prepare` or `preview`, the selected models with their size in mm, `pose` (see plate tools) and `data` (what this plugin keeps on each, see `object.data.set`), the number of models, and whether there is a sliced result. |
 
 The answer is JSON; every field is optional:
 
@@ -414,9 +420,13 @@ While a plugin's plate tool is on (the person clicked its button), the plate vie
  "modifiers": {"shift": false, "ctrl": false, "alt": false}, "phase": "move"}
 ```
 
-`point` and `normal` are in mm on the plate, Z up. `face` is the number of the model's
+`pose` is the model's placement, 16 numbers column by column (its own coordinates to the
+plate's), and `data` what the plugin keeps on it (`object.data.set`): with them a tool can
+store points in the model's own coordinates, so they move with it. `point` and `normal` are in
+mm on the plate, Z up. `face` is the number of the model's
 triangle that was hit, counted in the model as loaded, so it stays the same when the model is
-moved or turned. Off the models, `object`, `normal` and `face` are `null` and `point` is where
+moved or turned. A tool's `state` is kept like a card's while it is on, and starts as `null`
+each time it is turned on. Off the models, `object`, `normal`, `face`, `pose` and `data` are `null` and `point` is where
 the pointer meets the plate (or `null` above the horizon). `ctrl` is Cmd on a Mac.
 
 Any answer may draw on the plate. What it draws stays until the plugin's next `overlay` or
@@ -639,8 +649,10 @@ The model is where it prints, in mm on the plate, Z up, standing on Z 0. The hea
 `levels` (the top of every layer of the print, from the first up, so supports can follow
 them), `layer_height`, `first_layer_height`, `nozzle` (of the support's tool), `line_width`,
 `plate_only`, `xy_gap` (mm) and `z_gap_layers` (the print's support settings, for a plugin
-that wants to follow them) and `data`: what the plugin keeps on this model with
-`object.data.set` (fins drawn by hand, for example), or `null`. `_context` is `{"kind": "support"}`.
+that wants to follow them), `data`: what the plugin keeps on this model with
+`object.data.set` (fins drawn by hand, for example), or `null`, and `pose`: where the model is,
+16 numbers column by column from its own coordinates to the plate's (the model handed in is
+already placed; `pose` puts points kept in its own coordinates where they now are). `_context` is `{"kind": "support"}`.
 
 The answer is:
 
@@ -684,6 +696,9 @@ supports. The SDKs build both forms: `@hs.support` in Python (`fn(mesh, job, par
 `.mark(faces, "warn")`), and `support_plugin!` in Rust (`fn(Mesh, &SupportJob, &Params) ->
 Result<Supports, String>`, with the same `add`, `tell` and `mark`).
 `plugins/examples/pillars` is a small one in Python: square pillars under every overhang.
+`plugins/support-fins` is a full one: it runs Support Fins' JavaScript engine in V8 from
+Python, shows a report and marks before slicing, and has a plate tool that draws walls by hand
+and keeps them on the model (`pose`, `object.data.set`).
 `--plugin-run` with a support plugin picks it as the support type:
 `hybridslicer --plugin-run pillars.hsplugin model.stl --export out.gcode`.
 

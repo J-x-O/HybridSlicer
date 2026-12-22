@@ -50,6 +50,7 @@ HybridSlicer slices models for **filament (FDM)** printers and **resin (MSLA)** 
   - [Installing and removing plugins](#installing-and-removing-plugins)
   - [Using a plugin in a print](#using-a-plugin-in-a-print)
   - [What else plugins can add](#what-else-plugins-can-add)
+  - [Support fins](#support-fins)
   - [Writing a plugin](#writing-a-plugin)
 - [The agent panel](#the-agent-panel)
 - [Use with AI agents (MCP)](#use-with-ai-agents-mcp)
@@ -664,6 +665,19 @@ Plugins change the printer instructions only when you turn them on: with none tu
 A plugin's card beside the model starts at the bottom of the right panel. Like the app's own cards, click its title to fold it, and drag it by the title to another place or to the left panel. Where it sits is remembered, even while the plugin is turned off.
 
 ![The cube maker example's card in the right panel, below the folded cards](manual/images/fdm-plugin-card.png)
+
+## Support fins
+
+**Support fins** are thin walls under each overhang that grip the part with one-layer *tines* and snap off clean. They come from [Support Fins](https://github.com/gittrahan/support-fins) by gittrahan, whose engine (also behind printfins.com and its plugins for other slicers) HybridSlicer runs unchanged, as a plugin. Thanks to gittrahan for making it and letting HybridSlicer use it.
+
+Each release has a package for each system, `support-fins-<system>.hsplugin` (for example `support-fins-linux-x64.hsplugin`). Install the one for your computer with **Plugins › Install plugin…**. It is a Python plugin and asks first, like every plugin that runs a program; it needs Python 3.8 or newer and nothing else, since the package brings its own JavaScript engine (V8).
+
+- On the Support tab, pick **Support type › Support fins**. Its settings show below: **Placement mode** (*Auto* lays fins about 9 mm apart, *Full coverage* holds every overhang, *Only drawn walls* builds only the walls you draw), the **Overhang** angle, **Tines** and how firmly they grip, the gaps, the **Bed pad**, **Sway braces** for tall parts and **Cutouts** to save plastic. Rest the pointer on a setting for what it does.
+- The fins show on the plate a moment after you change something, before slicing. Below the settings, Support Fins says what it built for each model: walls, tines, overhangs it couldn't reach this way up (and a tilt that would reach them, when it finds one), and pieces held only by supports. Faces the fins hold are painted blue on the model, slivers and small holes it leaves for bridging amber.
+- The **fin tool** among the plate's tools draws a wall by hand: click on the model where the wall starts, then where it ends. Shift-click a drawn wall to take it away. Drawn walls move with the model and are saved in the project; the model's **DRAWN WALLS** card counts them and removes them all.
+- The fins print as part of the model, joined to it by the tines. After printing, snap them off.
+
+Not offered yet: *Bridge counterbores* (they cut steps into the model) and vertical tines for resin.
 
 ## Writing a plugin
 

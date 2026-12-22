@@ -179,6 +179,9 @@ pub struct JobObject {
     pub added: Vec<(crate::plugins::hooks::support::Role, std::sync::Arc<Mesh>)>,
     /// What plugins keep on this model, by plugin id; a support plugin gets its own.
     pub plugin_data: std::collections::BTreeMap<String, serde_json::Value>,
+    /// Where the model is on the plate: its own coordinates to the plate's. `mesh` is
+    /// already placed; a plugin uses this to keep points on the model as it moves.
+    pub pose: glam::Mat4,
 }
 
 /// A planned change partway up the print. Calibration towers use these.
@@ -551,7 +554,7 @@ pub fn plugin_support_answers(job: &FdmJob, step: &crate::plugins::Step, progres
         progress.set(0.01 + 0.04 * i as f32 / count as f32, &format!("{name}: supports for {}", o.name));
         setting.nozzle = job.printer.nozzle_for(o.tool_for(Feature::Support, job.filaments.len().saturating_sub(1))) as f64;
         let data = o.plugin_data.get(step.plugin.id()).cloned().unwrap_or(serde_json::Value::Null);
-        let input = support::input(i, &o.name, &o.mesh, &setting, &data);
+        let input = support::input(i, &o.name, &o.mesh, o.pose, &setting, &data);
         out.push(Some(support::run(step, &input, &progress.plugin_hooks())?));
     }
     Ok(out)

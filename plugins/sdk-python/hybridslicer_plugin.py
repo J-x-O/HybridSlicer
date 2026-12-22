@@ -23,7 +23,7 @@ Decorators, one of them for the work and `event` for cards, menu items and butto
     @hs.event      fn(event: dict) -> dict                         (cards, menus, buttons)
 
 While working, `hs.progress(done, total)`, `hs.log(text, level=2)` and `hs.cancelled()` talk to
-the host; with the "settings" permission, `hs.settings_get/set/delete` keep values between runs.
+the host, and `hs.language()` says the window's language ("en", "de", "fr", "es"); with the "settings" permission, `hs.settings_get/set/delete` keep values between runs.
 An exception fails the call with its message; the traceback goes to the log.
 
 Print nothing to standard output yourself: it carries the protocol. Use `hs.log` or stderr.
@@ -42,7 +42,7 @@ PROTOCOL = "hs-stdio/1"
 
 __all__ = ["Mesh", "Params", "Supports", "PART", "SUPPORT", "INTERFACE",
            "run", "mesh_tool", "generator", "gcode", "json_run", "support", "event",
-           "progress", "log", "cancelled", "settings_get", "settings_set", "settings_delete", "main"]
+           "progress", "log", "cancelled", "language", "settings_get", "settings_set", "settings_delete", "main"]
 
 
 class Mesh:
@@ -357,6 +357,15 @@ def event(fn):
     return fn
 
 
+_hello = {}
+
+
+def language():
+    """The language the window shows ("en", "de", "fr" or "es"), for text the plugin draws
+    itself; texts in the manifest are translated by HybridSlicer."""
+    return _hello.get("language") or "en"
+
+
 def main():
     """Talks to HybridSlicer until it closes the conversation. Call it last."""
     threading.Thread(target=_reader, daemon=True).start()
@@ -364,6 +373,7 @@ def main():
         header, payload = _frames.get()
         kind = header.get("type")
         if kind == "hello":
+            _hello.update(header)
             _write({"type": "ready", "protocol": PROTOCOL})
         elif kind == "shutdown":
             return
