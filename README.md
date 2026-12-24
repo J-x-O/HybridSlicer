@@ -129,7 +129,7 @@ Craft apps.
 <details>
 <summary><b>Resin (MSLA)</b></summary>
 
-- Automatic supports with thin, shallow tips that snap off cleanly, kept clear of the model along their whole
+- Automatic supports with thin tips that snap off at the surface, kept clear of the model along their whole
   length, with branches, cross-bracing and a raft, plus hand-placed supports
 - A check that warns about any part that would start in mid-air
 - Hollowing with chosen wall thickness and an optional inner lattice, plus drain holes placed at the lowest

@@ -981,6 +981,9 @@ const BRACE_SPAN: (f32, f32) = (3.0, 18.0);
 const TWO_WAYS_COS: f32 = 0.7071;
 /// Steepest a head or branch may lean away from straight down.
 const MAX_LEAN_DEG: f32 = 45.0;
+/// How thick a head and its branch are where they don't fit at the pillar's own
+/// thickness. A slim one bends about eight times as easily.
+const SLIM_NECK: f32 = 0.6;
 
 /// Build everything from contact points given in printing position.
 ///
@@ -995,7 +998,7 @@ pub fn build_structure(points: &[Target], model: &Mesh, p: &ResinProcess) -> Str
         return s;
     }
     let bvh = Bvh::new(model);
-    // Tip, contact depth, shaft, neck and foot of one support: its own kept
+    // Tip, contact depth, shaft and foot of one support: its own kept
     // sizes, or the print settings.
     let grow = if p.support_auto_size { size_factor(model) } else { 1.0 };
     let sizes = |t: &Target| {
@@ -1011,7 +1014,7 @@ pub fn build_structure(points: &[Target], model: &Mesh, p: &ResinProcess) -> Str
         let tip_r = (s.tip_diameter * 0.5 * thick).min(width * TIP_OF_WIDTH * 0.5).max(0.05);
         let depth = s.contact_depth.clamp(0.0, 1.0).min(width * 0.25);
         let shaft_r = (s.pillar_diameter * 0.5 * thick).max(tip_r);
-        (tip_r, depth, shaft_r, (shaft_r * 0.6).max(tip_r * 1.4), s.base_diameter * 0.5)
+        (tip_r, depth, shaft_r, s.base_diameter * 0.5)
     };
     let sides = 10;
     let base_z = if p.raft { p.raft_height * 0.5 } else { 0.0 };
@@ -1062,7 +1065,8 @@ pub fn build_structure(points: &[Target], model: &Mesh, p: &ResinProcess) -> Str
     let mut out = Mesh::default();
     for t in ordered {
         let (point, normal) = (t.pos, t.normal.normalize_or_zero());
-        let (tip_r, depth, shaft_r, neck_r, base_r) = sizes(&t);
+        let (tip_r, depth, shaft_r, base_r) = sizes(&t);
+        let neck = |of: f32| (shaft_r * of).max(tip_r * 1.4);
         // Leave along the surface's own direction, but never lean further
         // from straight down than the critical angle.
         let flat = Vec3::new(normal.x, normal.y, 0.0);
@@ -1085,49 +1089,38 @@ pub fn build_structure(points: &[Target], model: &Mesh, p: &ResinProcess) -> Str
             }
         }
         // The thin tip may sit right against the surface; from just past it the
-        // head must be clear by its full width.
-        let head_clear = |d: &Vec3, strict: bool| {
-            let start = point + *d * (tip_r * 2.0 + CLEARANCE).min(p.tip_length * 0.5);
-            clear_rod(start, point + *d * p.tip_length, neck_r, strict)
+        // head must be clear, first by its width half way, then by its full width.
+        let head_clear = |d: &Vec3, neck_r: f32, strict: bool| {
+            let start = (tip_r * 2.0 + CLEARANCE).min(p.tip_length * 0.5);
+            let half = (start + p.tip_length) * 0.5;
+            let half_r = tip_r + (neck_r - tip_r) * half / p.tip_length;
+            let at = |l: f32| point + *d * l;
+            clear_rod(at(start), at(half), half_r, strict) && clear_rod(at(half), at(p.tip_length), neck_r, strict)
         };
-        // A part that would fall off may take a head through a tight gap.
-        let leave = tries.iter().copied().find(|d| d.dot(normal) > -0.2 && head_clear(d, true));
-        let leave = leave.or_else(|| if t.critical { tries.iter().copied().find(|d| d.dot(normal) > -0.2 && head_clear(d, false)) } else { None });
-        let Some(leave) = leave else {
-            s.unreachable += t.critical as usize;
-            s.skipped += (!t.critical) as usize;
-            continue;
-        };
-        let mut joint = point + leave * p.tip_length;
-        if joint.z < base_z + shaft_r {
-            joint.z = base_z + shaft_r;
-        }
-
-        // Find where this head can go before adding anything for it.
-        // Option 1: join a nearby pillar with a branch at the critical angle.
-        let mut plan: Option<(Vec3, Option<usize>)> = None;
-        let mut candidates: Vec<(usize, f32)> = pillars
-            .iter()
-            .enumerate()
-            // A support never hangs off a pillar thinner than its own.
-            .filter(|(_, pil)| pil.branches < MAX_BRANCHES && pil.shaft >= shaft_r)
-            .map(|(i, pil)| (i, pil.xy.distance(joint.truncate())))
-            .filter(|(_, d)| *d <= p.branch_merge)
-            .collect();
-        candidates.sort_by(|a, b| a.1.total_cmp(&b.1));
-        for (i, d) in candidates {
-            let pil = &pillars[i];
-            let join = Vec3::new(pil.xy.x, pil.xy.y, joint.z - d / max_lean.tan());
-            if join.z > pil.bottom + shaft_r * 2.0 && join.z < pil.top && clear(joint, join, neck_r) {
-                plan = Some((join, Some(i)));
-                break;
+        let way = |neck_r: f32, strict: bool| tries.iter().copied().find(|d| d.dot(normal) > -0.2 && head_clear(d, neck_r, strict)).map(|d| (d, neck_r));
+        // Find where a head can go before adding anything for it: the way down,
+        // the pillar it joins, and whether the two meet half way.
+        let route = |joint: Vec3, neck_r: f32| -> Option<(Vec3, Option<usize>, bool)> {
+            // Option 1: join a nearby pillar with a branch at the critical angle.
+            let mut candidates: Vec<(usize, f32)> = pillars
+                .iter()
+                .enumerate()
+                // A support never hangs off a pillar thinner than its own.
+                .filter(|(_, pil)| pil.branches < MAX_BRANCHES && pil.shaft >= shaft_r)
+                .map(|(i, pil)| (i, pil.xy.distance(joint.truncate())))
+                .filter(|(_, d)| *d <= p.branch_merge)
+                .collect();
+            candidates.sort_by(|a, b| a.1.total_cmp(&b.1));
+            for (i, d) in candidates {
+                let pil = &pillars[i];
+                let join = Vec3::new(pil.xy.x, pil.xy.y, joint.z - d / max_lean.tan());
+                if join.z > pil.bottom + shaft_r * 2.0 && join.z < pil.top && clear(joint, join, neck_r) {
+                    return Some((join, Some(i), false));
+                }
             }
-        }
-        // Option 2: meet a neighbour that went straight down halfway, both
-        // leaning in, and share one pillar from there. Close to the plate a
-        // single branch can't reach the other pillar, but two halves can.
-        let mut pair: Option<usize> = None;
-        if plan.is_none() {
+            // Option 2: meet a neighbour that went straight down halfway, both
+            // leaning in, and share one pillar from there. Close to the plate a
+            // single branch can't reach the other pillar, but two halves can.
             let mut near_heads: Vec<(usize, f32)> = pillars
                 .iter()
                 .enumerate()
@@ -1143,33 +1136,50 @@ pub fn build_structure(points: &[Target], model: &Mesh, p: &ResinProcess) -> Str
                 let wide = shaft_r.max(pillars[i].shaft);
                 // Above the flared foot, or just above the raft.
                 let lowest = base_z + if p.raft { 0.0 } else { 0.8 } + wide * 2.0;
-                if meet.z > lowest && clear(joint, meet, neck_r) && clear(other, meet, pillars[i].neck) && drops_clear(meet, wide) {
-                    plan = Some((meet, Some(i)));
-                    pair = Some(i);
-                    break;
+                if meet.z > lowest && clear(joint, meet, neck_r) && clear(other, meet, neck_r.max(pillars[i].neck)) && drops_clear(meet, wide) {
+                    return Some((meet, Some(i), true));
                 }
             }
-        }
-        // Option 3: straight down, or one leaning step to a clear spot first.
-        if plan.is_none() {
+            // Option 3: straight down, or one leaning step to a clear spot first.
             if drops_clear(joint, shaft_r) {
-                plan = Some((joint, None));
-            } else {
-                'search: for dist in [1.5f32, 3.0, 5.0, 8.0, 11.0, 15.0] {
-                    for k in 0..16 {
-                        let an = k as f32 / 16.0 * std::f32::consts::TAU;
-                        let cand = joint + Vec3::new(an.cos() * dist, an.sin() * dist, -dist / max_lean.tan());
-                        if cand.z < base_z + shaft_r * 2.0 {
-                            continue;
-                        }
-                        if clear(joint, cand, neck_r) && drops_clear(cand, shaft_r) {
-                            plan = Some((cand, None));
-                            break 'search;
-                        }
+                return Some((joint, None, false));
+            }
+            for dist in [1.5f32, 3.0, 5.0, 8.0, 11.0, 15.0] {
+                for k in 0..16 {
+                    let an = k as f32 / 16.0 * std::f32::consts::TAU;
+                    let cand = joint + Vec3::new(an.cos() * dist, an.sin() * dist, -dist / max_lean.tan());
+                    if cand.z < base_z + shaft_r * 2.0 {
+                        continue;
+                    }
+                    if clear(joint, cand, neck_r) && drops_clear(cand, shaft_r) {
+                        return Some((cand, None, false));
                     }
                 }
             }
+            None
+        };
+        // As thick as the pillar, or slimmer where that doesn't fit.
+        // A part that would fall off may take a head through a tight gap.
+        let mut head: Option<(Vec3, f32)> = None;
+        let mut plan = None;
+        for (of, strict) in [(1.0, true), (SLIM_NECK, true), (SLIM_NECK, false)] {
+            if !strict && (!t.critical || head.is_some()) {
+                break;
+            }
+            let Some((leave, neck_r)) = way(neck(of), strict) else { continue };
+            let mut joint = point + leave * p.tip_length;
+            joint.z = joint.z.max(base_z + shaft_r);
+            head = Some((joint, neck_r));
+            plan = route(joint, neck_r);
+            if plan.is_some() {
+                break;
+            }
         }
+        let Some((joint, neck_r)) = head else {
+            s.unreachable += t.critical as usize;
+            s.skipped += (!t.critical) as usize;
+            continue;
+        };
 
         // A spot that only fills in a surface can be skipped; its neighbours
         // hold that area. A part that would fall off can stand on the model.
@@ -1207,8 +1217,8 @@ pub fn build_structure(points: &[Target], model: &Mesh, p: &ResinProcess) -> Str
             s.landed_on_model += 1;
             continue;
         }
-        let Some((top, joined)) = plan else { continue };
-        if let Some(i) = pair {
+        let Some((top, joined, halfway)) = plan else { continue };
+        if let (Some(i), true) = (joined, halfway) {
             // The neighbour's pillar moves to the meeting point; its own head
             // reaches it with a branch drawn with the pillar below.
             out.append(&make_frustum(joint, top, neck_r, neck_r, sides));
@@ -1258,12 +1268,14 @@ pub fn build_structure(points: &[Target], model: &Mesh, p: &ResinProcess) -> Str
             s.branches += 1;
         }
         let grow = (1.0 + THICKER_PER_HEAD * (pil.carried - 1) as f32).min(MOST_THICKER);
-        let grow = if grow > 1.0 && drops_clear(top, pil.shaft * grow) { grow } else { 1.0 };
+        let grow = if grow > 1.0 && drops_clear(top, pil.shaft * grow) && clear(pil.head, top, pil.neck * grow) { grow } else { 1.0 };
         pil.shaft *= grow;
         pil.neck *= grow;
         let foot = Vec3::new(top.x, top.y, base_z);
         let foot_r = pillar_radius(pil.shaft, top.z - base_z);
-        out.append(&make_frustum(top, foot, pil.neck, foot_r, sides));
+        // Full width from its top on, also under a slim head: that way down was
+        // checked for it, and a pillar thin at its top bends far more easily.
+        out.append(&make_frustum(top, foot, pil.shaft.max(pil.neck), foot_r, sides));
         if !p.raft {
             // Flared foot so it grips the build plate.
             let flare = Vec3::new(top.x, top.y, (0.8f32).min(top.z));
@@ -1285,7 +1297,7 @@ pub fn build_structure(points: &[Target], model: &Mesh, p: &ResinProcess) -> Str
             let (a, b) = if left { (i, j) } else { (j, i) };
             let from = Vec3::new(pillars[a].xy.x, pillars[a].xy.y, z);
             let to = Vec3::new(pillars[b].xy.x, pillars[b].xy.y, z + d);
-            let brace_r = pillars[i].neck.min(pillars[j].neck) * 0.7;
+            let brace_r = pillars[i].shaft.min(pillars[j].shaft) * 0.42;
             if clear(from, to, brace_r) {
                 out.append(&make_frustum(from, to, brace_r, brace_r, 8));
                 s.braces += 1;
@@ -1362,7 +1374,7 @@ pub fn build_structure(points: &[Target], model: &Mesh, p: &ResinProcess) -> Str
                 let pil = &pillars[i];
                 let height = (pil.top - pil.bottom) * 0.5;
                 let from = pil.xy.extend(pil.bottom + height);
-                let strut_r = pil.neck * 0.8;
+                let strut_r = pil.shaft * 0.48;
                 let across = tied[i].first().map(|d| d.perp());
                 let mut ways: Vec<Vec2> = (0..12).map(|k| Vec2::from_angle(k as f32 / 12.0 * std::f32::consts::TAU)).collect();
                 if let Some(a) = across {
@@ -2350,7 +2362,7 @@ mod tests {
             // Widest point of the shaft half way down.
             s.mesh.v.iter().filter(|v| (v.z - 2.5).abs() < 1.6 && v.truncate().distance(Vec2::new(45.0, 45.0)) < 3.0).map(|v| v.truncate().distance(Vec2::new(45.0, 45.0))).fold(0.0f32, f32::max)
         };
-        let raftless = ResinProcess { raft: false, ..p.clone() };
+        let raftless = ResinProcess { raft: false, support_auto_size: true, ..p.clone() };
         let (rs, rb) = (under(&small, &raftless), under(&big, &raftless));
         assert!(rs > 0.3 && (rb / rs - f).abs() < 0.05, "{rs} small, {rb} big, factor {f}");
         // Turned off, both are as set.
@@ -2448,12 +2460,34 @@ mod tests {
     fn tips_are_thin_and_shallow() {
         let p = proc();
         assert!(p.tip_diameter <= 0.4, "{}", p.tip_diameter);
-        assert!(p.contact_depth <= 0.2, "{}", p.contact_depth);
+        assert!(p.contact_depth <= 0.4, "{}", p.contact_depth);
         let m = make_box(Vec3::splat(10.0)).transformed(&Mat4::from_translation(Vec3::new(40.0, 40.0, 6.0)));
         let s = build_structure(&find_points(&m, &p), &m, &p);
         // Nothing reaches deeper into the model than the contact depth.
         let deepest = s.mesh.v.iter().filter(|v| v.x > 40.0 && v.x < 50.0 && v.y > 40.0 && v.y < 50.0).map(|v| v.z).fold(0.0f32, f32::max);
-        assert!(deepest <= 6.0 + p.contact_depth + 1e-3, "{deepest}");
+        // At a corner the tip leans, so its edge ends up a hair higher.
+        assert!(deepest <= 6.0 + p.contact_depth + 0.01, "{deepest}");
+    }
+
+    #[test]
+    fn heads_are_as_thick_as_the_pillar_and_slimmer_only_in_a_gap() {
+        let p = proc();
+        let at = |x: f32| Target { pos: Vec3::new(x, 45.0, 20.0), normal: -Vec3::Z, critical: false, size: None, tooth: false };
+        // How wide the head is just above the pillar.
+        let across = |m: &Mesh| {
+            let s = build_structure(&[at(45.0)], m, &p);
+            assert_eq!(s.pillars, 1, "skipped {}", s.skipped);
+            let joint = 20.0 - p.tip_length;
+            2.0 * s.mesh.v.iter().filter(|v| v.z > joint + 0.05 && v.z < joint + 1.0).map(|v| (v.y - 45.0).abs().max((v.x - 45.0).abs())).fold(0.0f32, f32::max)
+        };
+        let roof = make_box(Vec3::new(10.0, 10.0, 5.0)).transformed(&Mat4::from_translation(Vec3::new(40.0, 40.0, 20.0)));
+        assert!((across(&roof) - p.pillar_diameter).abs() < p.pillar_diameter * 0.1, "{}", across(&roof));
+        // Two walls beside the head leave no room for the full thickness.
+        let mut slot = roof.clone();
+        for x in [40.0, 46.0] {
+            slot.append(&make_box(Vec3::new(4.0, 10.0, 1.9)).transformed(&Mat4::from_translation(Vec3::new(x, 40.0, 18.1))));
+        }
+        assert!(across(&slot) < p.pillar_diameter * 0.8, "{}", across(&slot));
     }
 
     #[test]
