@@ -286,10 +286,13 @@ fn rim_points(mesh: &Mesh, bvh: &Bvh, cos_limit: f32, step: f32, inset: f32) -> 
         }
         let len = a.distance(b);
         let count = (len / step).floor() as usize;
+        // Points along one edge can come out closer than `step`; then they may
+        // not count as too near each other, or every second one would be missing.
+        let apart = if count == 0 { step } else { len / (count + 1) as f32 } * 0.9;
         for k in 0..=count {
             let t = if count == 0 { 0.5 } else { (k as f32 + 0.5) / (count + 1) as f32 };
             let point = a.lerp(b, t) + inward * inset;
-            if point.z <= 0.1 || near.any(point, step * 0.9, step) {
+            if point.z <= 0.1 || near.any(point, apart, step) {
                 continue;
             }
             if entered_from_air(bvh, point, mn.z, mx.z) {
